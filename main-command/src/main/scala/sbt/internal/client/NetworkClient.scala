@@ -1665,8 +1665,6 @@ object NetworkClient:
     "-batch",
     "--batch",
     "--no-hide-jdk-warnings",
-    "-no-colors",
-    "--no-colors",
     "-timings",
     "--timings",
     "-traces",
@@ -1687,8 +1685,6 @@ object NetworkClient:
   private[client] val launcherEqPrefixes: Seq[String] = Seq(
     "--supershell=",
     "-supershell=",
-    "--color=",
-    "-color=",
     "--autostart=",
     "-autostart=",
   )
@@ -1755,11 +1751,11 @@ object NetworkClient:
           launchJar = Option(sanitized(i).replace("%20", " "))
         case "-bsp" | "--bsp" | "bsp"     => bsp = true
         case "-no-server" | "--no-server" =>
-          System.setProperty("sbt.server.autostart", "false")
+          sys.props("sbt.server.autostart") = "false"
         case a if a.startsWith("--autostart=") =>
-          System.setProperty("sbt.server.autostart", a.stripPrefix("--autostart="))
+          sys.props("sbt.server.autostart") = a.stripPrefix("--autostart=")
         case a if a.startsWith("-autostart=") =>
-          System.setProperty("sbt.server.autostart", a.stripPrefix("-autostart="))
+          sys.props("sbt.server.autostart") = a.stripPrefix("-autostart=")
         case a if launcherValueFlags.contains(a) =>
           if i + 1 < sanitized.length then
             launcherValueArgs += a
@@ -1773,11 +1769,14 @@ object NetworkClient:
           if eq < full.length - 1 then
             launcherValueArgs += full.substring(0, eq)
             launcherValueArgs += full.substring(eq + 1)
+        case "-no-colors" | "--no-colors" => sys.props("sbt.log.noformat") = "true"
+        case a if a.startsWith("--color=") || a.startsWith("-color=") =>
+          sys.props("sbt.color") = a.drop(a.indexOf('=') + 1)
         case a if launcherNoValueFlags.contains(a)                => ()
         case a if launcherEqPrefixes.exists(p => a.startsWith(p)) => ()
         case a if !a.startsWith("-")                              => commandArgs += a
         case a @ SysProp(key, value)                              =>
-          System.setProperty(key, value)
+          sys.props(key) = value
           sbtArguments += a
         case a => sbtArguments += a
       end match
@@ -1899,8 +1898,9 @@ object NetworkClient:
       System.exit(complete(base, restOfArgs, useJNI, System.in, System.out))
     else
       val hook = new Thread(() =>
-        System.out.print(ConsoleAppender.ClearScreenAfterCursor)
-        System.out.flush()
+        if Terminal.isAnsiSupported then
+          System.out.print(ConsoleAppender.ClearScreenAfterCursor)
+          System.out.flush()
       )
       Runtime.getRuntime.addShutdownHook(hook)
       val parsed = parseArgs(restOfArgs)
@@ -1968,7 +1968,7 @@ object NetworkClient:
       parseArgs(arguments.toArray).withoutSysProps.withBaseDirectory(configuration.baseDirectory)
     val useJNI =
       (Util.isMac && sys.props.getOrElse("os.arch", "") != "x86_64") ||
-        System.getProperty("sbt.ipcsocket.jni", "false") == "true"
+        sys.props.getOrElse("sbt.ipcsocket.jni", "false") == "true"
     val client = simpleClient(args, term.inputStream, out, err, useJNI = useJNI)
     clientImpl(client, args.bsp)
   private class AccessDeniedException extends Throwable

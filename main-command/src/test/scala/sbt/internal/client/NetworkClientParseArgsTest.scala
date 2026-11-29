@@ -114,10 +114,38 @@ object NetworkClientParseArgsTest extends BasicTestSuite:
     assert(!result.sbtArguments.exists(_.contains("supershell")))
     assert(result.commandArguments.contains("compile"))
 
-  test("--color=never is dropped"):
-    val result = parse("--color=never", "compile")
-    assert(!result.sbtArguments.exists(_.contains("color")))
-    assert(result.commandArguments.contains("compile"))
+  private def withClearedProps[A](keys: String*)(f: => A): A =
+    val saved = keys.map(k => k -> sys.props.get(k))
+    keys.foreach(sys.props -= _)
+    try f
+    finally
+      saved.foreach:
+        case (k, Some(v)) => sys.props(k) = v
+        case (k, None)    => sys.props -= k
+
+  test("--color=never sets sbt.color=never for the client only"):
+    withClearedProps("sbt.color"):
+      val result = parse("--color=never", "compile")
+      assert(sys.props.get("sbt.color").contains("never"))
+      assert(!result.sbtArguments.exists(_.contains("color")))
+      assert(result.commandArguments == Seq("compile"))
+
+  test("-color=false sets sbt.color=false for the client only"):
+    withClearedProps("sbt.color"):
+      parse("-color=false", "compile")
+      assert(sys.props.get("sbt.color").contains("false"))
+
+  test("--no-colors sets sbt.log.noformat=true for the client only"):
+    withClearedProps("sbt.log.noformat"):
+      val result = parse("--no-colors", "compile")
+      assert(sys.props.get("sbt.log.noformat").contains("true"))
+      assert(!result.sbtArguments.exists(_.contains("noformat")))
+      assert(result.commandArguments == Seq("compile"))
+
+  test("-no-colors sets sbt.log.noformat=true for the client only"):
+    withClearedProps("sbt.log.noformat"):
+      parse("-no-colors", "compile")
+      assert(sys.props.get("sbt.log.noformat").contains("true"))
 
   test("-J-Xmx2G is forwarded to the forked server script, not to sbt"):
     val result = parse("-J-Xmx2G", "compile")
@@ -168,33 +196,33 @@ object NetworkClientParseArgsTest extends BasicTestSuite:
 
   test("--no-server sets sbt.server.autostart=false"):
     try
-      System.clearProperty("sbt.server.autostart")
+      sys.props -= "sbt.server.autostart"
       parse("--no-server", "compile")
-      assert(System.getProperty("sbt.server.autostart") == "false")
-    finally System.clearProperty("sbt.server.autostart")
+      assert(sys.props.get("sbt.server.autostart").contains("false"))
+    finally sys.props -= "sbt.server.autostart"
 
   test("-no-server sets sbt.server.autostart=false"):
     try
-      System.clearProperty("sbt.server.autostart")
+      sys.props -= "sbt.server.autostart"
       parse("-no-server", "compile")
-      assert(System.getProperty("sbt.server.autostart") == "false")
-    finally System.clearProperty("sbt.server.autostart")
+      assert(sys.props.get("sbt.server.autostart").contains("false"))
+    finally sys.props -= "sbt.server.autostart"
 
   test("--autostart=false sets sbt.server.autostart=false"):
     try
-      System.clearProperty("sbt.server.autostart")
+      sys.props -= "sbt.server.autostart"
       val result = parse("--autostart=false", "compile")
-      assert(System.getProperty("sbt.server.autostart") == "false")
+      assert(sys.props.get("sbt.server.autostart").contains("false"))
       assert(!result.sbtArguments.exists(_.contains("autostart")))
       assert(result.commandArguments.contains("compile"))
-    finally System.clearProperty("sbt.server.autostart")
+    finally sys.props -= "sbt.server.autostart"
 
   test("--autostart=true sets sbt.server.autostart=true"):
     try
-      System.clearProperty("sbt.server.autostart")
+      sys.props -= "sbt.server.autostart"
       parse("--autostart=true", "compile")
-      assert(System.getProperty("sbt.server.autostart") == "true")
-    finally System.clearProperty("sbt.server.autostart")
+      assert(sys.props.get("sbt.server.autostart").contains("true"))
+    finally sys.props -= "sbt.server.autostart"
 
   test("--sbt-launch-jar is preserved"):
     val result = parse("--sbt-launch-jar", "/path/to/sbt-launch.jar", "compile")
