@@ -82,7 +82,6 @@ Design decisions
 
 - Restore disk cache (CAS) outputs as symlinks or copies, never hard links, which risk rewriting the cached blob.
 - Don't walk output directories on every compile or cache hit; fix restored outputs at restore time.
-- Keep sbtn dynamically linked against glibc; GraalVM musl support is x86_64-only and breaks ARM Linux.
 - Local server/client IPC is moving to JDK AF_UNIX sockets on all platforms, including Windows; don't add named pipe shims.
 - The disk cache honors `sbt.global.base/cache` on purpose, while the launcher's rt-ext cache does not.
 

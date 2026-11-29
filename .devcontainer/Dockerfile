@@ -31,7 +31,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   wget \
   nodejs \
   npm \
+  build-essential \
+  zlib1g-dev \
   && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# GraalVM native-image toolchain for sbtn; x86_64 Linux links sbtn statically against musl
+ARG ZLIB_VERSION=1.3.1
+RUN if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
+    apt-get update && apt-get install -y --no-install-recommends musl-tools musl-dev && \
+    apt-get clean && rm -rf /var/lib/apt/lists/* && \
+    cd /tmp && \
+    curl -fsSL "https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.gz" | tar xz && \
+    cd "zlib-${ZLIB_VERSION}" && \
+    CC=musl-gcc ./configure --static --prefix=/usr/local/musl && \
+    make && make install && \
+    ln -sf /usr/local/musl/lib/libz.a /usr/lib/x86_64-linux-musl/libz.a && \
+    ln -sf /usr/bin/musl-gcc /usr/local/bin/x86_64-linux-musl-gcc && \
+    cd /tmp && rm -rf "zlib-${ZLIB_VERSION}"; \
+  fi
 
 ARG USERNAME=node
 
