@@ -115,4 +115,20 @@ object TerminalColorSpec extends BasicTestSuite:
 
   test("isColorDefault should disable color when no console, no CI, no Emacs"):
     assert(!colorDefault())
+
+  private def writeWithProgress(ansiSupported: Boolean): String =
+    val out = new ByteArrayOutputStream()
+    val term = createTerminal(colorEnabled = false, ansiSupported = ansiSupported, out)
+    val prev = Terminal.hasProgress.getAndSet(true)
+    try
+      term.outputStream.write("[info] done\n".getBytes("UTF-8"))
+      term.outputStream.flush()
+    finally Terminal.hasProgress.set(prev)
+    out.toString("UTF-8")
+
+  test("Terminal without ANSI support gets no clear-screen codes from a progress server"):
+    assert(writeWithProgress(ansiSupported = false) == "[info] done\n")
+
+  test("Terminal with ANSI support gets clear-screen codes from a progress server"):
+    assert(writeWithProgress(ansiSupported = true).contains(ConsoleAppender.ClearScreenAfterCursor))
 end TerminalColorSpec

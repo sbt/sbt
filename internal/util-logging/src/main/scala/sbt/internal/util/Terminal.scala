@@ -222,9 +222,9 @@ object Terminal:
 
   val NO_BOOT_CLIENTS_CONNECTED: Int = -2
   // Disable noisy jline log spam
-  if System.getProperty("sbt.jline.verbose", "false") != "true" then
+  if sys.props.getOrElse("sbt.jline.verbose", "false") != "true" then
     jline.internal.Log.setOutput(new PrintStream(_ => {}, false))
-  private val isCI = System.getProperty("sbt.ci", "") == "true" ||
+  private val isCI = sys.props.getOrElse("sbt.ci", "") == "true" ||
     sys.env.contains("BUILD_NUMBER") || sys.env.contains("CI")
   def consoleLog(string: String): Unit =
     try Terminal.console.printStream.println(s"[info] $string")
@@ -325,7 +325,7 @@ object Terminal:
    */
   private[sbt] def restore(): Unit = console.toJLine.restore()
 
-  private val hasProgress: AtomicBoolean = new AtomicBoolean(false)
+  private[sbt] val hasProgress: AtomicBoolean = new AtomicBoolean(false)
 
   private[sbt] def parseLogOption(s: String): Option[Boolean] =
     s.toLowerCase match
@@ -349,7 +349,7 @@ object Terminal:
   private[sbt] lazy val isAnsiSupported: Boolean = logFormatEnabled.getOrElse(useColorDefault)
 
   private val isDumb = Some("dumb") == sys.env.get("TERM")
-  private def isDumbTerminal = isDumb || System.getProperty("jline.terminal", "") == "none"
+  private def isDumbTerminal = isDumb || sys.props.getOrElse("jline.terminal", "") == "none"
   private[sbt] val hasConsole =
     System.console != null && {
       try
@@ -402,7 +402,7 @@ object Terminal:
     if isColorEnabled && doRed then Console.RED + str + Console.RESET
     else str
 
-  private def hasVirtualIO = System.getProperty("sbt.io.virtual", "") == "true" || !isCI
+  private def hasVirtualIO = sys.props.getOrElse("sbt.io.virtual", "") == "true" || !isCI
   private[sbt] def canPollSystemIn: Boolean = hasConsole && !isDumbTerminal && hasVirtualIO
 
   /**
@@ -681,7 +681,7 @@ object Terminal:
           b(off) = byte.toByte
           1
   private object proxyInputStream extends SimpleInputStream:
-    private val isScripted = System.getProperty("sbt.scripted", "false") == "true"
+    private val isScripted = sys.props.getOrElse("sbt.scripted", "false") == "true"
     /*
      * This is to handle the case when a remote client starts sbt and the build fails.
      * We need to be able to consume input bytes from the remote client, but they
@@ -759,7 +759,7 @@ object Terminal:
     override def flush(): Unit = os.flush()
   private object proxyErrorStream extends PrintStream(proxyErrorOutputStream, true)
   private lazy val isWindows =
-    System.getProperty("os.name", "").toLowerCase(Locale.ENGLISH).indexOf("windows") >= 0
+    sys.props.getOrElse("os.name", "").toLowerCase(Locale.ENGLISH).indexOf("windows") >= 0
   private object WrappedSystemIn extends SimpleInputStream:
     private val in = proxyInputStream
     override def available(): Int = if attached.get then in.available() else 0
@@ -815,19 +815,17 @@ object Terminal:
   private def fixTerminalProperty(): Unit =
     val terminalProperty = "jline.terminal"
     val newValue =
-      if !isAnsiSupported && System.getProperty("sbt.io.virtual", "") == "false" then "none"
+      if !isAnsiSupported && sys.props.get("sbt.io.virtual").contains("false") then Some("none")
       else
-        System.getProperty(terminalProperty) match
-          case "jline.UnixTerminal"                             => "unix"
-          case null if System.getProperty("sbt.cygwin") != null => "unix"
-          case "jline.WindowsTerminal"                          => "windows"
-          case "jline.AnsiWindowsTerminal"                      => "windows"
-          case "jline.UnsupportedTerminal"                      => "none"
-          case null if isDumb                                   => "none"
-          case x                                                => x
-    if newValue != null then
-      System.setProperty(terminalProperty, newValue)
-      ()
+        sys.props.get(terminalProperty) match
+          case Some("jline.UnixTerminal")               => Some("unix")
+          case None if sys.props.contains("sbt.cygwin") => Some("unix")
+          case Some("jline.WindowsTerminal")            => Some("windows")
+          case Some("jline.AnsiWindowsTerminal")        => Some("windows")
+          case Some("jline.UnsupportedTerminal")        => Some("none")
+          case None if isDumb                           => Some("none")
+          case x                                        => x
+    newValue.foreach(sys.props(terminalProperty) = _)
   fixTerminalProperty()
 
   private[sbt] def createReader(term: Terminal, prompt: Prompt): ConsoleReader =
@@ -914,12 +912,12 @@ object Terminal:
     override lazy val isSupershellEnabled: Boolean =
       props
         .map(_.supershell)
-        .getOrElse(System.getProperty("sbt.supershell") match
-          case null =>
+        .getOrElse(sys.props.get("sbt.supershell") match
+          case None =>
             !(sys.env.contains("BUILD_NUMBER") || sys.env
               .contains("CI")) && isColorEnabled && !Util.isEmacs
-          case "true" => true
-          case _      => false)
+          case Some("true") => true
+          case _            => false)
     override def close(): Unit =
       try
         system.setAttributes(JLine3.initialAttributes.get)
@@ -989,7 +987,12 @@ object Terminal:
           else (rawBytes, rawBytes.length)
         else (rawBytes, rawBytes.length)
       val bytes = if len < toWrite.length then toWrite.take(len) else toWrite
-      progressState.write(TerminalImpl.this, bytes, ps, hasProgress.get && !rawMode.get)
+      progressState.write(
+        TerminalImpl.this,
+        bytes,
+        ps,
+        hasProgress.get && self.isAnsiSupported && !rawMode.get
+      )
     }
     override private[sbt] val printStream: PrintStream = new LinePrintStream(outputStream)
     override def inputStream: InputStream = in

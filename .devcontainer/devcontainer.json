@@ -7,7 +7,8 @@
       "CLAUDE_CODE_VERSION": "latest",
       "GIT_DELTA_VERSION": "0.18.2",
       "ZSH_IN_DOCKER_VERSION": "1.2.0",
-      "BAZEL_REMOTE_VERSION": "2.6.2"
+      "BAZEL_REMOTE_VERSION": "2.6.2",
+      "ZLIB_VERSION": "1.3.1"
     }
   },
   "runArgs": ["--cap-add=NET_ADMIN", "--cap-add=NET_RAW"],
