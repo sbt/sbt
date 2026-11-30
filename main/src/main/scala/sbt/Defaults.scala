@@ -1226,6 +1226,7 @@ object Defaults extends BuildCommon with DefExtra:
     testTaskOptions(testQuick),
     testDefaults,
     testQuick / cacheStores := (test / cacheStores).value,
+    testFilter / cacheStores := (testQuick / cacheStores).value,
     testOnly / cacheStores := (test / cacheStores).value,
     testSelected / cacheStores := (testOnly / cacheStores).value,
     baseDirectory := {
