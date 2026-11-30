@@ -140,7 +140,9 @@ object ScalaArtifacts:
     if isScala3(scalaVersion) then
       Vector(
         ModuleID(org, "scala3-sbt-bridge", scalaVersion)
-          .withConfigurations(Some(s"${Configurations.ZincTool.name}->default,optional(default)"))
+          .withConfigurations(
+            Some(s"${Configurations.ZincTool.name}->default(compile),optional(default)")
+          )
           .platform(Platform.jvm)
       )
     else if hasScala2SbtBridge(scalaVersion) then
