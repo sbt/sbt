@@ -1,0 +1,10 @@
+> test
+> test
+$ exists target/runs/run-1
+$ absent target/runs/run-2
+
+> set Test / test / cacheStores := Nil
+> test
+$ exists target/runs/run-2
+> test
+$ exists target/runs/run-3
