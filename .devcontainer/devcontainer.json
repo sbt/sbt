@@ -45,7 +45,8 @@
     "source=claude-code-config-${devcontainerId},target=/home/node/.claude,type=volume",
     "source=${localWorkspaceFolder}/../sbt-coursier,target=/repos/sbt-coursier,type=bind,consistency=delegated",
     "source=${localWorkspaceFolder}/../zinc,target=/repos/zinc,type=bind,consistency=delegated",
-    "source=${localWorkspaceFolder}/../io,target=/repos/io,type=bind,consistency=delegated"
+    "source=${localWorkspaceFolder}/../io,target=/repos/io,type=bind,consistency=delegated",
+    "source=${localWorkspaceFolder}/../website,target=/repos/website,type=bind,consistency=delegated"
   ],
   "containerEnv": {
     "NODE_OPTIONS": "--max-old-space-size=4096",
