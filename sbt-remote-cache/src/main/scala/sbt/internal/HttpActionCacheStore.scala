@@ -203,11 +203,29 @@ class HttpActionCacheStore private (
         casFiles.get(Digest(r)).map(disk.syncFile(r, _, outputDirectory))
       else None
 
+  /**
+   * The client does not follow a redirect to another host while the request carries credentials,
+   * so a blob the remote keeps in a signed storage URL is fetched from there without the headers.
+   */
   private def downloadBlob(digest: Digest): Future[Option[Path]] =
+    val req = casRequest(digest)
+    download(req, digest).recoverWith:
+      case e: StatusError if isRedirect(e.status) =>
+        http
+          .processFull(req)
+          .flatMap: res =>
+            res.header("Location") match
+              case Some(location) if isRedirect(res.status) =>
+                download(Gigahorse.url(URI(req.url).resolve(location).toString), digest)
+              case _ => Future.failed(e)
+
+  private def isRedirect(status: Int): Boolean = Set(301, 302, 303, 307, 308)(status)
+
+  private def download(req: Request, digest: Digest): Future[Option[Path]] =
     val tempFile = disk.casBase.resolve(s"${UUID.randomUUID()}.part")
     val handler = DownloadHandler(tempFile)
     http
-      .processByteStream(casRequest(digest), handler)
+      .processByteStream(req, handler)
       .recover { case e: StatusError if e.status == 404 => None }
       .map(_.map(disk.putBlobInternal(_, digest)))
       .andThen: _ =>

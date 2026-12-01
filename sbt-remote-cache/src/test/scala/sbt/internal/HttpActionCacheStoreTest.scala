@@ -188,6 +188,19 @@ object HttpActionCacheStoreTest extends verify.BasicTestSuite:
           store.syncBlobs(Seq[HashedVirtualFileRef](blob), out)
         assert(!Files.exists(out.resolve("blob.txt")))
 
+  List(Nil, List("authorization=Bearer token")).foreach: headers =>
+    test(s"syncBlobs follows a redirect to another host, with headers $headers"):
+      withRemote(): (storage, storageUri, out) =>
+        val blob = StringVirtualFile1(out.resolve("blob.txt").toString, "content")
+        val digest = Digest(blob: HashedVirtualFileRef)
+        storage.cas.put(digest.hashHexString, "content".getBytes(StandardCharsets.UTF_8))
+        Using.resource(FakeBazelRemote(redirectBlobsTo = Some(storageUri))): remote =>
+          Using.resource(newStore(remote.uri, headers)): store =>
+            assert(store.syncBlobs(Seq[HashedVirtualFileRef](blob), out).size == 1)
+            assert(IO.read(out.resolve("blob.txt").toFile) == "content")
+        assert(storage.recorded.nonEmpty)
+        assert(storage.recorded.forall(!_.headers.contains("authorization")))
+
   test("headers and the instance name are sent with every request"):
     withRemote(): (remote, uri, out) =>
       val value = StringVirtualFile1(out.resolve("value.json").toString, "42")
