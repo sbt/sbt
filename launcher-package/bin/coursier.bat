@@ -1,5 +1,7 @@
 @echo off
 
+
+
 @REM set %HOME% to equivalent of $HOME
 if "%HOME%" == "" (set HOME=%HOMEDRIVE%%HOMEPATH%)
 
@@ -32,6 +34,7 @@ goto error
 
 :init
 @REM Decide how to startup depending on the version of windows
+set RAW_ARGS=
 
 @REM -- Win98ME
 if NOT "%OS%"=="Windows_NT" goto Win9xArg
@@ -40,7 +43,10 @@ if NOT "%OS%"=="Windows_NT" goto Win9xArg
 if "%@eval[2+2]" == "4" goto 4NTArgs
 
 @REM -- Regular WinNT shell
-set CMD_LINE_ARGS=%*
+@REM Pass the arguments straight through as %* below, rather than round-tripping
+@REM them through a variable: that needed a second round of percent expansion,
+@REM which mangles arguments containing % ^ or &.
+set RAW_ARGS=1
 goto endInit
 
 @REM The 4NT Shell from jp software
@@ -50,7 +56,7 @@ goto endInit
 
 :Win9xArg
 @REM Slurp the command line arguments.  This loop allows for an unlimited number
-@REM of agruments (up to the command line limit, anyway).
+@REM of arguments (up to the command line limit, anyway).
 set CMD_LINE_ARGS=
 :Win9xApp
 if %1a==a goto endInit
@@ -67,14 +73,20 @@ SET PSEP=;
 
 @REM Start Java program
 :runm2
-SET CMDLINE=%JAVA_EXE% -noverify %JAVA_OPTS% -Dprog.dir="%PROG_DIR:\=\\%" -jar "%JAR_PATH%" %CMD_LINE_ARGS%
-%CMDLINE%
-if ERRORLEVEL 1 goto error
+SET RUN_CMD=%JAVA_EXE%  %JAVA_OPTS% -Dprog.dir="%PROG_DIR:\=\\%" -jar "%JAR_PATH%"
+if "%RAW_ARGS%"=="1" goto rawExec
+%RUN_CMD% %CMD_LINE_ARGS%
+goto runDone
+:rawExec
+%RUN_CMD% %*
+:runDone
+SET ERROR_CODE=%ERRORLEVEL%
+if %ERROR_CODE% NEQ 0 goto error
 goto end
 
 :error
-if "%OS%"=="Windows_NT" @endlocal
-set ERROR_CODE=1
+if "%OS%"=="Windows_NT" endlocal & set ERROR_CODE=%ERROR_CODE%
+if %ERROR_CODE% EQU 0 set ERROR_CODE=1
 
 :end
 @REM set local scope for the variables with windows NT shell
@@ -84,7 +96,8 @@ if "%OS%"=="Windows_NT" goto endNT
 @REM before we started - at least we don't leave any baggage around
 set JAVA_EXE=
 set CMD_LINE_ARGS=
-set CMDLINE=
+set RAW_ARGS=
+set RUN_CMD=
 set PSEP=
 goto postExec
 
