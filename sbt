@@ -136,14 +136,34 @@ jar_url () {
   echo "$repo_base/org/scala-sbt/sbt-launch/$1/sbt-launch-$1.jar"
 }
 
+# The User-Agent sent when downloading, e.g. "sbt-runner/1.13 (+https://www.scala-sbt.org/) curl":
+# the major.minor version of this script, followed by the client doing the download.
+# Overridden by the SBT_HTTP_AGENT environment variable.
+# See https://central.sonatype.org/faq/429-tooling-provider/#identify-your-tool-in-the-user-agent
+user_agent () {
+  local client="$1"
+  if [[ -n "$SBT_HTTP_AGENT" ]]; then
+    echo "$SBT_HTTP_AGENT"
+  else
+    local v="$init_sbt_version"
+    if [[ "$v" == "_to_be_replaced" ]] || [[ "$v" == "" ]]; then
+      v="$builtin_sbt_version"
+    fi
+    if [[ "$v" =~ ^([0-9]+)\.([0-9]+) ]]; then
+      v="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+    fi
+    echo "sbt-runner/$v (+https://www.scala-sbt.org/) $client"
+  fi
+}
+
 download_url () {
   local url="$1"
   local jar="$2"
   mkdir -p $(dirname "$jar") && {
     if command -v curl > /dev/null; then
-      curl --silent -L "$url" --output "$jar"
+      curl --silent -L -A "$(user_agent curl)" "$url" --output "$jar"
     elif command -v wget > /dev/null; then
-      wget --quiet -O "$jar" "$url"
+      wget --quiet --user-agent="$(user_agent wget)" -O "$jar" "$url"
     fi
   } && [[ -f "$jar" ]]
 }
