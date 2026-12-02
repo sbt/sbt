@@ -191,6 +191,13 @@ object Sona {
   def host: String = SonaClient.host
   def oauthClient(userName: String, userToken: String, uploadRequestTimeout: FiniteDuration): Sona =
     new Sona(SonaClient.oauthClient(userName, userToken, uploadRequestTimeout))
+  def oauthClient(
+      userName: String,
+      userToken: String,
+      uploadRequestTimeout: FiniteDuration,
+      userAgent: String
+  ): Sona =
+    new Sona(SonaClient.oauthClient(userName, userToken, uploadRequestTimeout, userAgent))
 }
 
 object SonaClient {
@@ -207,6 +214,20 @@ object SonaClient {
       uploadRequestTimeout: FiniteDuration
   ): SonaClient =
     new SonaClient(OAuthClient(userName, userToken), uploadRequestTimeout)
+  def oauthClient(
+      userName: String,
+      userToken: String,
+      uploadRequestTimeout: FiniteDuration,
+      userAgent: String
+  ): SonaClient =
+    new SonaClient(
+      OAuthClient(userName, userToken).andThen(withUserAgent(userAgent)),
+      uploadRequestTimeout
+    )
+
+  /** https://central.sonatype.org/faq/429-tooling-provider/#identify-your-tool-in-the-user-agent */
+  private[sona] def withUserAgent(userAgent: String): Request => Request =
+    _.addHeaders("User-Agent" -> userAgent)
 
   /**
    * @note non-private visibility only for the tests
