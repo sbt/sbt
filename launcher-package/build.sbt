@@ -26,6 +26,26 @@ lazy val sbtIncludeSbtLaunch =
 lazy val sbtVersionToRelease = sys.props
   .getOrElse("sbt.build.version", sys.env.getOrElse("sbt.build.version", "1.12.0"))
 
+// The User-Agent sent when downloading, e.g. "sbt-runner/1.12 (+https://www.scala-sbt.org/)",
+// the same as the runner script sends. Overridden by the sbt.http.agent Java property.
+// See https://central.sonatype.org/faq/429-tooling-provider/#identify-your-tool-in-the-user-agent
+lazy val downloadUserAgent: String = sys.props.getOrElse(
+  "sbt.http.agent", {
+    val MajorMinor = """^(\d+)\.(\d+).*""".r
+    val v = sbtVersionToRelease match {
+      case MajorMinor(major, minor) => s"$major.$minor"
+      case other                    => other
+    }
+    s"sbt-runner/$v (+https://www.scala-sbt.org/)"
+  }
+)
+
+def openConnection(url: java.net.URL): java.net.URLConnection = {
+  val connection = url.openConnection()
+  connection.setRequestProperty("User-Agent", s"$downloadUserAgent java")
+  connection
+}
+
 lazy val scala210 = "2.10.7"
 lazy val scala210Jline = "org.scala-lang" % "jline" % scala210
 lazy val jansi = {
@@ -112,7 +132,7 @@ val launcherPackage = (project in file(".")).
          // oddly, some places require us to create the file before writing...
          IO.touch(file)
          val url = new java.net.URL(uri)
-         val connection = url.openConnection()
+         val connection = openConnection(url)
          val input = connection.getInputStream
          val writer = new java.io.BufferedOutputStream(new java.io.FileOutputStream(file))
          try {
@@ -146,7 +166,7 @@ val launcherPackage = (project in file(".")).
       if(!macosUniversalTar.exists && !isWindows && sbtIncludeSbtn) {
          IO.touch(macosUniversalTar)
          val url = new java.net.URL(s"$baseUrl/v$v/$macosUniversalImageTar")
-         val connection = url.openConnection()
+         val connection = openConnection(url)
          val input = connection.getInputStream
          val writer = new java.io.BufferedOutputStream(new java.io.FileOutputStream(macosUniversalTar))
          try {
@@ -168,7 +188,7 @@ val launcherPackage = (project in file(".")).
       if(!linuxX86Tar.exists && !isWindows && sbtIncludeSbtn) {
          IO.touch(linuxX86Tar)
          val url = new java.net.URL(s"$baseUrl/v$v/$linuxX86ImageTar")
-         val connection = url.openConnection()
+         val connection = openConnection(url)
          val input = connection.getInputStream
          val writer = new java.io.BufferedOutputStream(new java.io.FileOutputStream(linuxX86Tar))
          try {
@@ -190,7 +210,7 @@ val launcherPackage = (project in file(".")).
       if(!linuxAarch64Tar.exists && !isWindows && sbtIncludeSbtn) {
          IO.touch(linuxAarch64Tar)
          val url = new java.net.URL(s"$baseUrl/v$v/$linuxAarch64ImageTar")
-         val connection = url.openConnection()
+         val connection = openConnection(url)
          val input = connection.getInputStream
          val writer = new java.io.BufferedOutputStream(new java.io.FileOutputStream(linuxAarch64Tar))
          try {
@@ -212,7 +232,7 @@ val launcherPackage = (project in file(".")).
       if(!windowsZip.exists && sbtIncludeSbtn) {
          IO.touch(windowsZip)
          val url = new java.net.URL(s"$baseUrl/v$v/$windowsImageZip")
-         val connection = url.openConnection()
+         val connection = openConnection(url)
          val input = connection.getInputStream
          val writer = new java.io.BufferedOutputStream(new java.io.FileOutputStream(windowsZip))
          try {
@@ -451,7 +471,7 @@ def downloadUrl(uri: URI, out: File): Unit =
     if(!out.exists) {
        IO.touch(out)
        val url = new java.net.URL(uri.toString)
-       val connection = url.openConnection()
+       val connection = openConnection(url)
        val input = connection.getInputStream
        val writer = new java.io.BufferedOutputStream(new java.io.FileOutputStream(out))
        try {
@@ -503,19 +523,25 @@ lazy val dist = (project in file("dist"))
       val cache = target.value / "coursier"
       IO.delete(cache)
       val v = sbtVersionToRelease
-      s"$csr fetch --cache $cache org.scala-sbt:sbt:$v".!
-      s"$csr fetch --cache $cache ${colonName(jansi)}".!
-      s"$csr fetch --cache $cache ${colonName(scala212Compiler)}".!
-      s"$csr fetch --cache $cache ${colonName(scala212Xml)}".!
+      // -Dhttp.agent sets the User-Agent the coursier launcher downloads coursier itself with
+      // (coursier.bat doesn't support -J options)
+      val userAgentOpts =
+        if (isWindows) Nil else Seq(s"-J-Dhttp.agent=$downloadUserAgent coursier")
+      def fetch(args: String*): Int =
+        (Seq(csr.toString) ++ userAgentOpts ++ Seq("fetch", "--cache", cache.toString) ++ args).!
+      fetch(s"org.scala-sbt:sbt:$v")
+      fetch(colonName(jansi))
+      fetch(colonName(scala212Compiler))
+      fetch(colonName(scala212Xml))
       val mavenCache = cache / "https" / "repo1.maven.org" / "maven2"
       val compilerBridgeVer = IO.listFiles(mavenCache / "org" / "scala-sbt" / "compiler-bridge_2.12", DirectoryFilter).toList.headOption
       compilerBridgeVer match {
         case Some(bridgeDir) =>
           val bridgeVer = bridgeDir.getName
-          s"$csr fetch --cache $cache --sources org.scala-sbt:compiler-bridge_2.10:$bridgeVer".!
-          s"$csr fetch --cache $cache --sources org.scala-sbt:compiler-bridge_2.11:$bridgeVer".!
-          s"$csr fetch --cache $cache --sources org.scala-sbt:compiler-bridge_2.12:$bridgeVer".!
-          s"$csr fetch --cache $cache --sources org.scala-sbt:compiler-bridge_2.13:$bridgeVer".!
+          fetch("--sources", s"org.scala-sbt:compiler-bridge_2.10:$bridgeVer")
+          fetch("--sources", s"org.scala-sbt:compiler-bridge_2.11:$bridgeVer")
+          fetch("--sources", s"org.scala-sbt:compiler-bridge_2.12:$bridgeVer")
+          fetch("--sources", s"org.scala-sbt:compiler-bridge_2.13:$bridgeVer")
         case _ =>
           sys.error("bridge not found")
       }
