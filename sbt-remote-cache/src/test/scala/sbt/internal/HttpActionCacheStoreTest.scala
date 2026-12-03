@@ -12,7 +12,7 @@ import sbt.internal.util.StringVirtualFile1
 import sbt.io.IO
 import sbt.util.{ Digest, DiskActionCacheStore, GetActionResultRequest, UpdateActionResultRequest }
 import scala.concurrent.duration.*
-import scala.util.Using
+import scala.util.{ Failure, Try, Using }
 import xsbti.{ HashedVirtualFileRef, VirtualFile }
 
 object HttpActionCacheStoreTest extends verify.BasicTestSuite:
@@ -200,6 +200,17 @@ object HttpActionCacheStoreTest extends verify.BasicTestSuite:
             assert(IO.read(out.resolve("blob.txt").toFile) == "content")
         assert(storage.recorded.nonEmpty)
         assert(storage.recorded.forall(!_.headers.contains("authorization")))
+
+  test("syncBlobs fails when the blob is missing from the host it was redirected to"):
+    withRemote(): (_, storageUri, out) =>
+      val blob = StringVirtualFile1(out.resolve("blob.txt").toString, "content")
+      Using.resource(FakeBazelRemote(redirectBlobsTo = Some(storageUri))): remote =>
+        Using.resource(newStore(remote.uri)): store =>
+          Try(store.syncBlobs(Seq[HashedVirtualFileRef](blob), out)) match
+            case Failure(e: HttpActionCacheStore.RedirectTargetError) =>
+              assert(e.status == 404)
+              assert(!e.getMessage.contains(storageUri.toString))
+            case other => assert(false, other.toString)
 
   test("headers and the instance name are sent with every request"):
     withRemote(): (remote, uri, out) =>
