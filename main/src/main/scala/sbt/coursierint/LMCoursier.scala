@@ -24,6 +24,7 @@ import lmcoursier._
 import lmcoursier.syntax._
 import lmcoursier.credentials.Credentials
 import Keys._
+import sbt.internal.UserAgent
 import sbt.internal.util.Util
 import sbt.librarymanagement._
 import sbt.librarymanagement.ivy.{
@@ -39,6 +40,34 @@ import sbt.SlashSyntax0._
 object LMCoursier {
   private[this] val credentialRegistry: ConcurrentHashMap[(String, String), IvyCredentials] =
     new ConcurrentHashMap
+
+  /**
+   * The User-Agent coursier sends, e.g.
+   * `Coursier/2.1 (+https://github.com/coursier) sbt/1.13 (+https://www.scala-sbt.org/)`.
+   * Only major.minor versions are sent, to avoid the User-Agent being used for tracking.
+   * Overridden by the `sbt.http.agent` Java property.
+   *
+   * @see https://central.sonatype.org/faq/429-tooling-provider/#identify-your-tool-in-the-user-agent
+   */
+  def defaultUserAgent(sbtVersion: String): String =
+    sys.props.get(UserAgent.sbtProperty).getOrElse {
+      val cs = sys.props.getOrElse("coursier.http.agent", UserAgent.coursier)
+      s"$cs ${UserAgent.sbt(sbtVersion)}".trim
+    }
+
+  /**
+   * lm-coursier-shaded doesn't let us pass a User-Agent through [[CoursierConfiguration]], but its
+   * shaded coursier reads one from a relocated `coursier.http.agent` Java property, once, before
+   * its first download. Set it, unless the user already did.
+   */
+  private[sbt] def setUpUserAgent(sbtVersion: String): Unit =
+    if (sys.props.get(shadedCoursierUserAgentProperty).isEmpty) {
+      System.setProperty(shadedCoursierUserAgentProperty, defaultUserAgent(sbtVersion))
+      ()
+    }
+
+  private[sbt] final val shadedCoursierUserAgentProperty =
+    "lmcoursier.internal.shaded.coursier.http.agent"
 
   def defaultCacheLocation: File = {
     def absoluteFile(path: String): File = new File(path).getAbsoluteFile()
@@ -283,6 +312,7 @@ object LMCoursier {
       case Some(uc) => uc.missingOk
       case _        => false
     }
+    setUpUserAgent(appConfig.provider.id.version)
     CoursierConfiguration()
       .withResolvers(rs.toVector)
       .withInterProjectDependencies(interProjectDependencies.toVector)
