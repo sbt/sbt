@@ -7,7 +7,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-java@v6.3.0'
         - 'actions/setup-python@v7.1.0'
-        - 'eed3si9n/scruff@v0.4.3'
+        - 'eed3si9n/scruff@v0.4.4'
         - 'sbt/setup-sbt@v1.5.16'
     '.github/workflows/clean.yml': []
     '.github/workflows/client-test.yml':
@@ -98,9 +98,9 @@ dependencies:
         commit: 'sha1-89ae32b08ed1a541efecbab17912962a5e38981c'
         owner_id: 7513068
         repo_id: 113918130
-    'eed3si9n/scruff@v0.4.3':
-        ref: 'v0.4.3'
-        commit: 'sha1-c23419a5cd919651a91631ac7ae67d9ceb87fd22'
+    'eed3si9n/scruff@v0.4.4':
+        ref: 'v0.4.4'
+        commit: 'sha1-c11c813f4fd6403ca41ddec9a23076643e1dbd1e'
         owner_id: 184683
         repo_id: 1443666788
         uses:
