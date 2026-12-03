@@ -313,8 +313,7 @@ object ExtendedRunnerTest extends BasicTestSuite:
           val diagnostics = output.toString
           assert(exitCode == 1, diagnostics)
           assert(diagnostics.contains("RuntimeException: boom"), diagnostics)
-        finally
-          sbtProcessInDir(tmp)("--client", "shutdown").!
+        finally sbtProcessInDir(tmp)("--client", "shutdown").!
     end if
     ()
   }
