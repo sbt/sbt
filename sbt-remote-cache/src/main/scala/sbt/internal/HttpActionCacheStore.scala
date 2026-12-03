@@ -84,6 +84,13 @@ object HttpActionCacheStore:
         ("Authorization" -> s"Basic $encoded") :: explicit
       case _ => explicit
 
+  /**
+   * A failed download from the host a blob was redirected to. It fails only that restore, so it
+   * is not a StatusError, and its message leaves out the URL, which may be signed.
+   */
+  private[sbt] final class RedirectTargetError(val status: Int)
+      extends RuntimeException(s"Redirect target returned $status")
+
   private class DownloadHandler(target: Path)
       extends ApacheByteStreamHandler[Option[Path]]
       with AutoCloseable:
@@ -130,7 +137,7 @@ class HttpActionCacheStore private (
     requestTimeout: FiniteDuration,
 ) extends AbstractActionCacheStore
     with AutoCloseable:
-  import HttpActionCacheStore.DownloadHandler
+  import HttpActionCacheStore.{ DownloadHandler, RedirectTargetError }
 
   private val awaitTimeout = requestTimeout + 2.seconds
   private given ExecutionContext = ExecutionContext.parasitic
@@ -203,11 +210,36 @@ class HttpActionCacheStore private (
         casFiles.get(Digest(r)).map(disk.syncFile(r, _, outputDirectory))
       else None
 
+  /**
+   * The client does not follow a redirect to another host while the request carries credentials,
+   * so a redirected blob is fetched from its target without the headers, and a failure there fails
+   * the restore instead of reading as a miss.
+   */
   private def downloadBlob(digest: Digest): Future[Option[Path]] =
+    val req = casRequest(digest).withFollowRedirects(false)
+    download(req, digest).recoverWith:
+      case e: StatusError if isRedirect(e.status) =>
+        http
+          .processFull(req)
+          .flatMap: res =>
+            res.header("Location") match
+              case Some(location) if isRedirect(res.status) =>
+                download(Gigahorse.url(URI(req.url).resolve(location).toString), digest)
+                  .recoverWith { case e: StatusError =>
+                    Future.failed(RedirectTargetError(e.status))
+                  }
+                  .flatMap:
+                    case None  => Future.failed(RedirectTargetError(404))
+                    case found => Future.successful(found)
+              case _ => Future.failed(e)
+
+  private def isRedirect(status: Int): Boolean = Set(301, 302, 303, 307, 308)(status)
+
+  private def download(req: Request, digest: Digest): Future[Option[Path]] =
     val tempFile = disk.casBase.resolve(s"${UUID.randomUUID()}.part")
     val handler = DownloadHandler(tempFile)
     http
-      .processByteStream(casRequest(digest), handler)
+      .processByteStream(req, handler)
       .recover { case e: StatusError if e.status == 404 => None }
       .map(_.map(disk.putBlobInternal(_, digest)))
       .andThen: _ =>

@@ -12,7 +12,7 @@ import sbt.internal.util.StringVirtualFile1
 import sbt.io.IO
 import sbt.util.{ Digest, DiskActionCacheStore, GetActionResultRequest, UpdateActionResultRequest }
 import scala.concurrent.duration.*
-import scala.util.Using
+import scala.util.{ Failure, Try, Using }
 import xsbti.{ HashedVirtualFileRef, VirtualFile }
 
 object HttpActionCacheStoreTest extends verify.BasicTestSuite:
@@ -187,6 +187,30 @@ object HttpActionCacheStoreTest extends verify.BasicTestSuite:
         intercept[IOException]:
           store.syncBlobs(Seq[HashedVirtualFileRef](blob), out)
         assert(!Files.exists(out.resolve("blob.txt")))
+
+  List(Nil, List("authorization=Bearer token")).foreach: headers =>
+    test(s"syncBlobs follows a redirect to another host, with headers $headers"):
+      withRemote(): (storage, storageUri, out) =>
+        val blob = StringVirtualFile1(out.resolve("blob.txt").toString, "content")
+        val digest = Digest(blob: HashedVirtualFileRef)
+        storage.cas.put(digest.hashHexString, "content".getBytes(StandardCharsets.UTF_8))
+        Using.resource(FakeBazelRemote(redirectBlobsTo = Some(storageUri))): remote =>
+          Using.resource(newStore(remote.uri, headers)): store =>
+            assert(store.syncBlobs(Seq[HashedVirtualFileRef](blob), out).size == 1)
+            assert(IO.read(out.resolve("blob.txt").toFile) == "content")
+        assert(storage.recorded.nonEmpty)
+        assert(storage.recorded.forall(!_.headers.contains("authorization")))
+
+  test("syncBlobs fails when the blob is missing from the host it was redirected to"):
+    withRemote(): (_, storageUri, out) =>
+      val blob = StringVirtualFile1(out.resolve("blob.txt").toString, "content")
+      Using.resource(FakeBazelRemote(redirectBlobsTo = Some(storageUri))): remote =>
+        Using.resource(newStore(remote.uri)): store =>
+          Try(store.syncBlobs(Seq[HashedVirtualFileRef](blob), out)) match
+            case Failure(e: HttpActionCacheStore.RedirectTargetError) =>
+              assert(e.status == 404)
+              assert(!e.getMessage.contains(storageUri.toString))
+            case other => assert(false, other.toString)
 
   test("headers and the instance name are sent with every request"):
     withRemote(): (remote, uri, out) =>

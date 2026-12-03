@@ -15,8 +15,11 @@ import scala.util.control.NonFatal
  * `algorithm` stands in for a server configured with another digest function.
  */
 // scruff: ignore(no_default_param)
-class FakeBazelRemote(algorithm: String = "SHA-256", readOnly: Boolean = false)
-    extends AutoCloseable:
+class FakeBazelRemote(
+    algorithm: String = "SHA-256",
+    readOnly: Boolean = false,
+    redirectBlobsTo: Option[URI] = None,
+) extends AutoCloseable:
   val ac: ConcurrentHashMap[String, Array[Byte]] = ConcurrentHashMap()
   val cas: ConcurrentHashMap[String, Array[Byte]] = ConcurrentHashMap()
   val requests: ConcurrentLinkedQueue[FakeBazelRemote.Recorded] = ConcurrentLinkedQueue()
@@ -55,6 +58,9 @@ class FakeBazelRemote(algorithm: String = "SHA-256", readOnly: Boolean = false)
             case "PUT"                                          =>
               store.put(key, body)
               respond(exchange, 200)
+            case "GET" if kind == "cas" && redirectBlobsTo.nonEmpty =>
+              exchange.getResponseHeaders().set("Location", s"${redirectBlobsTo.get}$path")
+              respond(exchange, 302)
             case "GET" | "HEAD" =>
               Option(store.get(key)) match
                 case Some(bytes) if kind == "cas" || blobsPresent(bytes) =>
@@ -62,6 +68,7 @@ class FakeBazelRemote(algorithm: String = "SHA-256", readOnly: Boolean = false)
                 case _ => respond(exchange, 404)
             case _ => respond(exchange, 405)
         case _ => respond(exchange, 400)
+      end match
     catch case NonFatal(_) => respond(exchange, 500)
 
   private def respond(
