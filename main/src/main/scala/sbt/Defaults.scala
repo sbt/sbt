@@ -3750,7 +3750,8 @@ object Classpaths:
           csrProject.value.withPublications(csrPublications.value),
           allCredentials.value,
           knownResolvers,
-          CrossVersion(projectID.value, scalaModuleInfo.value)
+          CrossVersion(projectID.value, scalaModuleInfo.value),
+          Some(UserAgent.default(appConfiguration.value.provider.id.version))
         )
       )
     },

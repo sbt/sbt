@@ -10,6 +10,7 @@ package sbt.coursierint
 
 import hedgehog.*
 import hedgehog.runner.*
+import _root_.sbt.internal.librarymanagement.UserAgent as SbtUserAgent
 
 object UserAgentSpec extends Properties:
   private val UserAgent =
@@ -28,7 +29,31 @@ object UserAgentSpec extends Properties:
         "defaultUserAgent only includes major.minor of Coursier",
         Result.assert(UserAgent.matches(LMCoursier.defaultUserAgent("2.0.0")))
       ),
+      property(
+        "UserAgent.sbt only includes major.minor of sbt",
+        versionGen.forAll.map { (major, minor, rest) =>
+          val ua = SbtUserAgent.sbt(s"$major.$minor$rest")
+          Result.assert(ua == s"sbt/$major.$minor (+https://www.scala-sbt.org/)")
+        }
+      ),
+      example(
+        "sbt.http.agent overrides the whole User-Agent",
+        withSbtHttpAgent("custom/1.0") {
+          Result
+            .assert(SbtUserAgent.default("2.1.0") == "custom/1.0")
+            .and(Result.assert(LMCoursier.defaultUserAgent("2.1.0") == "custom/1.0"))
+        }
+      ),
     )
+
+  private def withSbtHttpAgent[A](value: String)(f: => A): A =
+    val previous = sys.props.get(SbtUserAgent.property)
+    sys.props(SbtUserAgent.property) = value
+    try f
+    finally
+      previous match
+        case Some(v) => System.setProperty(SbtUserAgent.property, v)
+        case None    => System.clearProperty(SbtUserAgent.property)
 
   private def versionGen: Gen[(Int, Int, String)] =
     for

@@ -14,7 +14,7 @@ import java.io.{ File, IOException }
 import java.net.{ URI, URL }
 import java.util.regex.Matcher
 
-import gigahorse.{ AuthScheme, Realm }
+import gigahorse.{ AuthScheme, Realm, Request }
 import gigahorse.support.apachehttp.Gigahorse
 import sbt.internal.librarymanagement.mavenint.PomExtraAttributeKeys
 import sbt.librarymanagement.*
@@ -35,7 +35,8 @@ class GenericPublisher private[sbt] (
     project: CsrProject,
     credentials: Seq[Credentials],
     resolvers: Seq[Resolver],
-    artifactNameCross: Option[String => String]
+    artifactNameCross: Option[String => String],
+    userAgent: Option[String]
 ) extends PublisherInterface:
 
   private[sbt] def this(
@@ -44,7 +45,7 @@ class GenericPublisher private[sbt] (
       project: CsrProject,
       credentials: Seq[Credentials],
       resolvers: Seq[Resolver]
-  ) = this(dependencyResolution, pomRepositories, project, credentials, resolvers, None)
+  ) = this(dependencyResolution, pomRepositories, project, credentials, resolvers, None, None)
 
   // Extension used for PGP signature files; checksums are not generated for these.
   private val signatureExt = ".asc"
@@ -326,6 +327,9 @@ class GenericPublisher private[sbt] (
         scheme = AuthScheme.Basic,
       ).withRealmNameOpt(realm)
 
+  private def withUserAgent(req: Request): Request =
+    userAgent.fold(req)(ua => req.addHeaders("User-Agent" -> ua))
+
   /**
    * HTTP PUT a file to a URL with optional Basic auth.
    * Uses Gigahorse (Apache HttpClient) per sbt tech stack.
@@ -336,7 +340,7 @@ class GenericPublisher private[sbt] (
       authentication: Option[Realm],
       log: Logger
   ): Unit =
-    val baseReq = Gigahorse.url(url.toString).put(sourceFile)
+    val baseReq = withUserAgent(Gigahorse.url(url.toString).put(sourceFile))
     val req = authentication match
       case Some(a) => baseReq.withAuth(a)
       case None    => baseReq
@@ -356,7 +360,7 @@ class GenericPublisher private[sbt] (
    * publishing keeps working exactly as it does today rather than failing on a probe.
    */
   private def httpExists(url: URL, authentication: Option[Realm], log: Logger): Boolean =
-    val baseReq = Gigahorse.url(url.toString).head
+    val baseReq = withUserAgent(Gigahorse.url(url.toString).head)
     val req = authentication match
       case Some(a) => baseReq.withAuth(a)
       case None    => baseReq
@@ -764,7 +768,7 @@ class GenericPublisher private[sbt] (
   ): Option[scala.xml.Elem] =
     try
       val url = URI.create(metadataUrl).toURL()
-      val baseReq = Gigahorse.url(metadataUrl).get
+      val baseReq = withUserAgent(Gigahorse.url(metadataUrl).get)
       val req = credentialFor(url, credentials, None) match
         case Some(a) => baseReq.withAuth(a)
         case None    => baseReq
@@ -925,7 +929,8 @@ object GenericPublisher:
       project: CsrProject,
       credentials: Seq[Credentials],
       resolvers: Seq[Resolver],
-      artifactNameCross: Option[String => String]
+      artifactNameCross: Option[String => String],
+      userAgent: Option[String]
   ): GenericPublisher =
     new GenericPublisher(
       dependencyResolution,
@@ -933,6 +938,7 @@ object GenericPublisher:
       project,
       credentials,
       resolvers,
-      artifactNameCross
+      artifactNameCross,
+      userAgent
     )
 end GenericPublisher
