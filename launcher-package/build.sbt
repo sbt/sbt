@@ -527,7 +527,7 @@ lazy val dist = (project in file("dist"))
     exportRepoCsrDirectory := exportRepoDirectory.value,
     exportRepoUsingCoursier := {
       val outDirectory = exportRepoCsrDirectory.value
-      val csr = (LocalRootProject / baseDirectory).value / "bin" / "coursier"
+      val csr = (LocalProject("launcherPackage") / baseDirectory).value / "bin" / "coursier"
       val java = file(sys.props("java.home")) / "bin" / "java"
       val cache = target.value / "coursier"
       IO.delete(cache)
