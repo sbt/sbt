@@ -164,6 +164,13 @@ final class NetworkChannel(
       case _          => false
     }
 
+  /**
+   * True if this channel receives the broadcast events (logMessage, notifyEvent) of all commands.
+   * A client that does not send subscribeToAll gets only the events of its own commands.
+   */
+  private[sbt] def subscribeToAll: Boolean =
+    Option(initializeOption.get).flatMap(_.subscribeToAll).getOrElse(false)
+
   protected def authenticate(token: String): Boolean = {
     val result = instance.authenticate(token)
     if (result) authenticated = true
