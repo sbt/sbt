@@ -1,0 +1,7 @@
+> test
+$ copy-file changes/Dep2.scala src/main/scala/example/Dep.scala
+-> test
+$ copy-file changes/Dep1.scala src/main/scala/example/Dep.scala
+$ copy-file changes/PairTest.scala src/test/scala/example/PairTest.scala
+-> test
+-> test

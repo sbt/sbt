@@ -96,7 +96,11 @@ object IncrementalTest:
     val testDigestExtra = Vector(scope, externalClasspathDigest(cp)) ++ extra ++ rds ++ opts
     // TODO: Potentially do something about JUnit 5 and others which might not use class name
     Map((testNames.flatMap: name =>
-      stamper.transitiveStamp(name, testDigestExtra, s.log) match
+      stamper.transitiveStamp(
+        name,
+        testDigestExtra :+ Digest.sha256Hash(name.getBytes(UTF_8)),
+        s.log
+      ) match
         case Some(ts) => Seq(name -> ts)
         case None     => Nil
     )*)
@@ -334,7 +338,7 @@ class ClassStamper private[sbt] (
   private def idOf(d: Digest): Int =
     digestIds.getOrElseUpdate(d, { val i = digestList.size; digestList += d; i })
 
-  private val stamps = mutable.Map.empty[String, mutable.BitSet]
+  private val sourceStamps = mutable.Map.empty[VirtualFileRef, mutable.BitSet]
   // Memoizes the full transitive digest set per class name (excluding extraHashes), so the
   // re-entrant external-dep walk isn't recomputed for every reference. Mapping bits back to
   // digests and sorting is deferred to the root (`transitiveStamp`); intermediate results
@@ -383,63 +387,82 @@ class ClassStamper private[sbt] (
   ): mutable.BitSet =
     transitiveCache.getOrElseUpdate(
       javaClassName, {
-        val builder = mutable.BitSet.empty
-        analysesByProduct
+        val sources = analysesByProduct
           .getOrElse(javaClassName, Nil)
-          .foreach(internalStamp(builder, javaClassName, _, mutable.Set.empty, log))
-        builder
+          .flatMap: analysis =>
+            import analysis.relations
+            relations.productClassName
+              .reverse(javaClassName)
+              .flatMap(relations.definesClass)
+              .map(analysis -> _)
+        sources match
+          case Seq((analysis, src)) => internalSourceStamp(analysis, src, log)
+          case _                    =>
+            val builder = mutable.BitSet.empty
+            sources.foreach((analysis, src) => builder |= internalSourceStamp(analysis, src, log))
+            builder
       }
     )
 
-  private def internalStamp(
-      builder: mutable.BitSet,
-      javaClassName: String,
+  /**
+   * Walks source files rather than classes, since Zinc records no dependency between classes
+   * of the same file. Uses Tarjan's algorithm so a cycle is only memoized once complete.
+   */
+  private def internalSourceStamp(
       analysis: Analysis,
-      alreadySeen: mutable.Set[String],
+      root: VirtualFileRef,
       log: Logger,
-  ): Unit =
+  ): mutable.BitSet =
     import analysis.relations
+    val index = mutable.Map.empty[VirtualFileRef, Int]
+    val lowLink = mutable.Map.empty[VirtualFileRef, Int]
+    val own = mutable.Map.empty[VirtualFileRef, mutable.BitSet]
+    val stack = mutable.ArrayBuffer.empty[VirtualFileRef]
+    val onStack = mutable.Set.empty[VirtualFileRef]
 
-    // log.debug(s"test: internalStamp($javaClassName)")
-    def internalStamp0(className: String): Unit =
-      // Use a new bit set so we can cache the result in `stamps`
-      val newBuilder = mutable.BitSet.empty
-
-      // Zinc doesn't fully track the transitive dependencies
+    def visit(src: VirtualFileRef): Unit =
+      index(src) = index.size
+      lowLink(src) = index(src)
+      stack += src
+      onStack += src
+      val builder = mutable.BitSet.empty
       relations
-        .internalClassDeps(className)
-        .foreach: otherCN =>
-          internalStamp(newBuilder, otherCN, analysis, alreadySeen, log)
-      // log.debug(s"  internalStamp: internalDeps: $className = $internalDeps")
-      relations
-        .externalDeps(className)
-        .foreach: libClassName =>
-          newBuilder |= transitiveStamps(libClassName, log)
-          relations.libraryClassName
-            .reverse(libClassName)
-            .foreach: vf =>
-              newBuilder += idOf(stampVf(vf))
-      analysis.apis.internal
-        .get(className)
-        .foreach: analyzed =>
-          newBuilder += idOf(
-            Digest.dummy(37 * (17 + analyzed.transitiveBytecodeHash) + analyzed.bytecodeHash)
-          )
+        .classNames(src)
+        .foreach: className =>
+          relations
+            .internalClassDeps(className)
+            .flatMap(relations.definesClass)
+            .foreach: dep =>
+              if !sourceStamps.contains(dep) && !index.contains(dep) then
+                visit(dep)
+                lowLink(src) = lowLink(src).min(lowLink(dep))
+              else if onStack(dep) then lowLink(src) = lowLink(src).min(index(dep))
+              sourceStamps.get(dep).foreach(builder |= _)
+          relations
+            .externalDeps(className)
+            .foreach: libClassName =>
+              builder |= transitiveStamps(libClassName, log)
+              relations.libraryClassName
+                .reverse(libClassName)
+                .foreach(vf => builder += idOf(stampVf(vf)))
+          analysis.apis.internal
+            .get(className)
+            .foreach: analyzed =>
+              builder += idOf(
+                Digest.dummy(37 * (17 + analyzed.transitiveBytecodeHash) + analyzed.bytecodeHash)
+              )
+      own(src) = builder
+      if lowLink(src) == index(src) then
+        val members = stack.drop(stack.lastIndexOf(src))
+        stack.dropRightInPlace(members.size)
+        members.foreach: m =>
+          builder |= own(m)
+          own -= m
+          onStack -= m
+        members.foreach(sourceStamps(_) = builder)
+    end visit
 
-      if newBuilder.nonEmpty then stamps(className) = newBuilder
-      else ()
-
-      builder |= newBuilder
-    end internalStamp0
-
-    if alreadySeen.contains(javaClassName) then ()
-    else
-      stamps.get(javaClassName) match
-        case Some(xs) => builder |= xs
-        case _        =>
-          alreadySeen += javaClassName
-          // Note: internalClassDeps uses Scala-encoded class name for companion objects
-          val classNames = relations.productClassName.reverse(javaClassName)
-          classNames.foreach(internalStamp0)
-  end internalStamp
+    if !sourceStamps.contains(root) then visit(root)
+    sourceStamps(root)
+  end internalSourceStamp
 end ClassStamper

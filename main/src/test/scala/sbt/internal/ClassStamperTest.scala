@@ -38,6 +38,10 @@ object ClassStamperTest extends Properties:
     example("multiple analyses are walked", multipleAnalysesAreWalked),
     example("cycles do not loop forever", cyclesDoNotLoopForever),
     example("transitive contributions flow up", transitiveContributionsFlowUp),
+    example("classes of the same source share deps", sameSourceClassesShareDeps),
+    example("member class deps from another source", memberClassFromOtherSource),
+    example("cycle members are not memoized early", cycleMembersNotMemoizedEarly),
+    example("longer cycles are memoized as a whole", longerCycleMemoizedAsWhole),
     example("regression: golden digests", regressionGoldens),
   )
 
@@ -206,11 +210,16 @@ object ClassStamperTest extends Properties:
       libraryDeps = Seq(lib("foo") -> "ext.X"),
     )
     val withDep = analysisOf(
-      "AB",
-      classes = Seq("A" -> "A", "B" -> "B"),
+      "A",
+      classes = Seq("A" -> "A"),
       internalDeps = Seq("A" -> "B"),
-      externalDeps = Seq("A" -> "ext.X", "B" -> "ext.Y"),
-      libraryDeps = Seq(lib("foo") -> "ext.X", lib("bar") -> "ext.Y"),
+      externalDeps = Seq("A" -> "ext.X"),
+      libraryDeps = Seq(lib("foo") -> "ext.X"),
+    ) ++ analysisOf(
+      "B",
+      classes = Seq("B" -> "B"),
+      externalDeps = Seq("B" -> "ext.Y"),
+      libraryDeps = Seq(lib("bar") -> "ext.Y"),
     )
     val d1 = stamp(stamper(withoutDep), "A")
     val d2 = stamp(stamper(withDep), "A")
@@ -360,26 +369,32 @@ object ClassStamperTest extends Properties:
   end multipleAnalysesAreWalked
 
   def cyclesDoNotLoopForever: Result =
-    // A -> B and B -> A in internal deps. The `alreadySeen` guard prevents
-    // infinite recursion.
     val a = analysisOf(
-      "AB",
-      classes = Seq("A" -> "A", "B" -> "B"),
-      internalDeps = Seq("A" -> "B", "B" -> "A"),
-      externalDeps = Seq("A" -> "ext.X", "B" -> "ext.Y"),
-      libraryDeps = Seq(lib("foo") -> "ext.X", lib("bar") -> "ext.Y"),
+      "A",
+      classes = Seq("A" -> "A"),
+      internalDeps = Seq("A" -> "B"),
+      externalDeps = Seq("A" -> "ext.X"),
+      libraryDeps = Seq(lib("foo") -> "ext.X"),
+    ) ++ analysisOf(
+      "B",
+      classes = Seq("B" -> "B"),
+      internalDeps = Seq("B" -> "A"),
+      externalDeps = Seq("B" -> "ext.Y"),
+      libraryDeps = Seq(lib("bar") -> "ext.Y"),
     )
     Result.assert(stamp(stamper(a), "A").isDefined)
 
   def transitiveContributionsFlowUp: Result =
     // A -> B -> C. Changing C's library entry must change A's digest.
-    def mk(cLib: VirtualFileRef): Analysis = analysisOf(
-      "ABC",
-      classes = Seq("A" -> "A", "B" -> "B", "C" -> "C"),
-      internalDeps = Seq("A" -> "B", "B" -> "C"),
-      externalDeps = Seq("C" -> "ext.C"),
-      libraryDeps = Seq(cLib -> "ext.C"),
-    )
+    def mk(cLib: VirtualFileRef): Analysis =
+      analysisOf("A", classes = Seq("A" -> "A"), internalDeps = Seq("A" -> "B")) ++
+        analysisOf("B", classes = Seq("B" -> "B"), internalDeps = Seq("B" -> "C")) ++
+        analysisOf(
+          "C",
+          classes = Seq("C" -> "C"),
+          externalDeps = Seq("C" -> "ext.C"),
+          libraryDeps = Seq(cLib -> "ext.C"),
+        )
     val d1 = stamp(stamper(mk(lib("c1"))), "A")
     val d2 = stamp(stamper(mk(lib("c2"))), "A")
     Result.all(
@@ -389,5 +404,74 @@ object ClassStamperTest extends Properties:
         Result.diffNamed("deep transitive change should reach A", d1, d2)(_ != _),
       )
     )
+
+  def sameSourceClassesShareDeps: Result =
+    def mk(depLib: VirtualFileRef): Analysis = analysisOf(
+      "Svc",
+      classes = Seq("Svc" -> "Svc", "Svc.Impl" -> "Svc$Impl"),
+      externalDeps = Seq("Svc.Impl" -> "ext.Dep"),
+      libraryDeps = Seq(depLib -> "ext.Dep"),
+    )
+    assert(stamp(stamper(mk(lib("d1"))), "Svc") != stamp(stamper(mk(lib("d2"))), "Svc"))
+    Result.success
+
+  def memberClassFromOtherSource: Result =
+    def mk(depLib: VirtualFileRef): Analysis =
+      analysisOf("A", classes = Seq("A" -> "A"), internalDeps = Seq("A" -> "Outer.Inner")) ++
+        analysisOf(
+          "Outer",
+          classes = Seq("Outer.Inner" -> "Outer$Inner"),
+          externalDeps = Seq("Outer.Inner" -> "ext.Dep"),
+          libraryDeps = Seq(depLib -> "ext.Dep"),
+        )
+    assert(stamp(stamper(mk(lib("d1"))), "A") != stamp(stamper(mk(lib("d2"))), "A"))
+    Result.success
+
+  def cycleMembersNotMemoizedEarly: Result =
+    def mk(depLib: VirtualFileRef): Analysis =
+      analysisOf(
+        "P",
+        classes = Seq("P" -> "P"),
+        internalDeps = Seq("P" -> "Q"),
+        externalDeps = Seq("P" -> "ext.Dep"),
+        libraryDeps = Seq(depLib -> "ext.Dep"),
+      ) ++ analysisOf(
+        "Q",
+        classes = Seq("Q" -> "Q"),
+        internalDeps = Seq("Q" -> "P"),
+        externalDeps = Seq("Q" -> "ext.Q"),
+        libraryDeps = Seq(lib("q") -> "ext.Q"),
+      )
+    def stampQ(depLib: VirtualFileRef): Option[Digest] =
+      val s = stamper(mk(depLib))
+      stamp(s, "P")
+      stamp(s, "Q")
+    assert(stampQ(lib("d1")) != stampQ(lib("d2")))
+    Result.success
+  end cycleMembersNotMemoizedEarly
+
+  def longerCycleMemoizedAsWhole: Result =
+    def mk(depLib: VirtualFileRef): Analysis =
+      analysisOf(
+        "P",
+        classes = Seq("P" -> "P"),
+        internalDeps = Seq("P" -> "Q"),
+        externalDeps = Seq("P" -> "ext.Dep"),
+        libraryDeps = Seq(depLib -> "ext.Dep"),
+      ) ++ analysisOf("Q", classes = Seq("Q" -> "Q"), internalDeps = Seq("Q" -> "R")) ++
+        analysisOf(
+          "R",
+          classes = Seq("R" -> "R"),
+          internalDeps = Seq("R" -> "P"),
+          externalDeps = Seq("R" -> "ext.R"),
+          libraryDeps = Seq(lib("r") -> "ext.R"),
+        )
+    def stampQ(depLib: VirtualFileRef): Option[Digest] =
+      val s = stamper(mk(depLib))
+      stamp(s, "P")
+      stamp(s, "Q")
+    assert(stampQ(lib("d1")) != stampQ(lib("d2")))
+    Result.success
+  end longerCycleMemoizedAsWhole
 
 end ClassStamperTest
