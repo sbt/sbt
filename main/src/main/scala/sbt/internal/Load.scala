@@ -12,6 +12,7 @@ package internal
 import sbt.BuildPaths.*
 import sbt.Def.{ ScopeLocal, ScopedKey, Setting, isDummy }
 import sbt.Keys.*
+import sbt.coursierint.LMCoursier
 import sbt.Project.inScope
 import sbt.ProjectExtra.{ prefixConfigs, setProject, showLoadingKey, structure }
 import sbt.Scope.GlobalScope
@@ -76,6 +77,15 @@ private[sbt] object Load:
     val result = apply(base, state, config)
     result
 
+  private[sbt] def bridgeCoursierConfiguration(
+      sbtVersion: String,
+      log: Logger
+  ): CoursierConfiguration =
+    CoursierConfiguration()
+      .withResolvers(Resolver.combineDefaultResolvers(Vector.empty).toVector)
+      .withLog(log)
+      .withUserAgent(LMCoursier.defaultUserAgent(sbtVersion))
+
   def defaultPreGlobal(
       state: State,
       baseDirectory: File,
@@ -103,10 +113,8 @@ private[sbt] object Load:
     val classpath = Attributed.blankSeq(
       cp0.map(_.toPath).map(p => converter.toVirtualFile(p): HashedVirtualFileRef).sortBy(_.id)
     )
-    val csrConfig = CoursierConfiguration()
-      .withResolvers(Resolver.combineDefaultResolvers(Vector.empty).toVector)
-      .withLog(log)
-    val dependencyResolution = CoursierDependencyResolution(csrConfig)
+    val dependencyResolution =
+      CoursierDependencyResolution(bridgeCoursierConfiguration(provider.id.version, log))
     val si = ScalaInstance(scalaProvider.version, scalaProvider.launcher)
     val zincDir = BuildPaths.getZincDirectory(state, globalBase)
     val classpathOptions = ClasspathOptionsUtil.noboot(si.version)

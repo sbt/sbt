@@ -10,7 +10,9 @@ package sbt.coursierint
 
 import hedgehog.*
 import hedgehog.runner.*
+import _root_.sbt.internal.Load
 import _root_.sbt.internal.librarymanagement.UserAgent as SbtUserAgent
+import _root_.sbt.util.Logger
 
 object UserAgentSpec extends Properties:
   private val UserAgent =
@@ -35,6 +37,13 @@ object UserAgentSpec extends Properties:
           val ua = SbtUserAgent.sbt(s"$major.$minor$rest")
           Result.assert(ua == s"sbt/$major.$minor (+https://www.scala-sbt.org/)")
         }
+      ),
+      example(
+        "the meta-build's compiler bridge resolution sends the coursier User-Agent",
+        Result.assert(
+          Load.bridgeCoursierConfiguration("2.1.0", Logger.Null).userAgent ==
+            Some(LMCoursier.defaultUserAgent("2.1.0"))
+        )
       ),
       example(
         "sbt.http.agent overrides the whole User-Agent",
