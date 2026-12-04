@@ -338,8 +338,9 @@ private[sbt] final class CommandExchange {
   // This is an interface to directly notify events.
   private[sbt] def notifyEvent[A: JsonFormat](method: String, params: A): Unit = {
     channels.foreach {
-      case c: NetworkChannel => tryTo(_.notifyEvent(method, params))(c)
-      case _                 =>
+      case c: NetworkChannel if c.subscribeToAll || isChannelOwner(c) =>
+        tryTo(_.notifyEvent(method, params))(c)
+      case _ =>
     }
   }
 
@@ -383,10 +384,14 @@ private[sbt] final class CommandExchange {
 
   def logMessage(event: LogEvent): Unit = {
     channels.foreach {
-      case c: NetworkChannel => tryTo(_.notifyEvent(event))(c)
-      case _                 =>
+      case c: NetworkChannel if c.subscribeToAll || isChannelOwner(c) =>
+        tryTo(_.notifyEvent(event))(c)
+      case _ =>
     }
   }
+
+  private def isChannelOwner(c: NetworkChannel): Boolean =
+    currentExec.exists(_.source.exists(_.channelName == c.name))
 
   def notifyStatus(event: ExecStatusEvent): Unit = {
     for {
