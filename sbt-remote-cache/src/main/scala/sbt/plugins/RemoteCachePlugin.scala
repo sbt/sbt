@@ -4,6 +4,7 @@ package plugins
 import Keys.*
 import sbt.util.{ DiskActionCacheStore, ReadOnlyCacheStore }
 import sbt.internal.{ GrpcActionCacheStore, HttpActionCacheStore, RemoteCacheFailure }
+import sbt.internal.librarymanagement.UserAgent
 import sbt.internal.util.CircuitBreakerCacheStore
 
 object RemoteCachePlugin extends AutoPlugin:
@@ -48,6 +49,7 @@ object RemoteCachePlugin extends AutoPlugin:
                 remoteHeaders = headers,
                 disk = disk,
                 requestTimeout = remoteCacheRequestTimeout.value,
+                userAgent = UserAgent.default(sbtVersion.value),
               )
             case _ =>
               GrpcActionCacheStore(
