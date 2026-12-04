@@ -57,7 +57,8 @@ object TemporaryInMemoryRepository:
               sslSocketFactoryOpt = cacheOpt.flatMap(_.sslSocketFactoryOpt),
               hostnameVerifierOpt = cacheOpt.flatMap(_.hostnameVerifierOpt),
               method = "HEAD",
-              maxRedirectionsOpt = cacheOpt.flatMap(_.maxRedirections)
+              maxRedirectionsOpt = cacheOpt.flatMap(_.maxRedirections),
+              userAgentOpt = cacheOpt.flatMap(_.userAgent)
             )
             .connection()
           // Even though the finally clause handles this too, this has to be run here, so that we return Some(true)
@@ -81,6 +82,7 @@ object TemporaryInMemoryRepository:
       var conn: URLConnection = null
       try
         conn = uri.toURL.openConnection()
+        cacheOpt.flatMap(_.userAgent).foreach(conn.setRequestProperty("User-Agent", _))
         // NOT setting request type to HEAD here.
         conn.getInputStream.close()
         true
