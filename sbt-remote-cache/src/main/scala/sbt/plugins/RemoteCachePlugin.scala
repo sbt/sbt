@@ -60,6 +60,7 @@ object RemoteCachePlugin extends AutoPlugin:
                 remoteHeaders = headers,
                 disk = disk,
                 requestTimeout = remoteCacheRequestTimeout.value,
+                userAgent = UserAgent.default(sbtVersion.value),
               )
           val breaker = CircuitBreakerCacheStore(
             underlying = r,
