@@ -29,6 +29,23 @@ lazy val sbtIncludeSbtLaunch =
 lazy val sbtVersionToRelease = sys.props
   .getOrElse("sbt.build.version", sys.env.getOrElse("sbt.build.version", "1.12.0"))
 
+// The User-Agent sent when downloading, overridden by sbt.http.agent, see
+// https://central.sonatype.org/faq/429-tooling-provider/#identify-your-tool-in-the-user-agent
+def downloadUserAgent(client: String): String =
+  sys.props.getOrElse(
+    "sbt.http.agent", {
+      val v = CrossVersion
+        .partialVersion(sbtVersionToRelease)
+        .fold(sbtVersionToRelease)((major, minor) => s"$major.$minor")
+      s"sbt-runner/$v (+https://www.scala-sbt.org/) $client"
+    }
+  )
+
+def openConnection(url: java.net.URL): java.net.URLConnection =
+  val connection = url.openConnection()
+  connection.setRequestProperty("User-Agent", downloadUserAgent("java"))
+  connection
+
 lazy val scala210 = "2.10.7"
 lazy val scala210Jline = "org.scala-lang" % "jline" % scala210
 lazy val jansi =
@@ -126,7 +143,7 @@ val launcherPackage = (project in file("."))
         // oddly, some places require us to create the file before writing...
         IO.touch(file)
         val url = new URI(uri).toURL
-        val connection = url.openConnection()
+        val connection = openConnection(url)
         val input = connection.getInputStream
         val writer = new java.io.BufferedOutputStream(new java.io.FileOutputStream(file))
         try input.transferTo(writer)
@@ -152,7 +169,7 @@ val launcherPackage = (project in file("."))
       if !macosUniversalTar.exists && !isWindows && sbtIncludeSbtn then
         IO.touch(macosUniversalTar)
         val url = new URI(s"$baseUrl/v$v/$macosUniversalImageTar").toURL
-        val connection = url.openConnection()
+        val connection = openConnection(url)
         val input = connection.getInputStream
         val writer =
           new java.io.BufferedOutputStream(new java.io.FileOutputStream(macosUniversalTar))
@@ -167,7 +184,7 @@ val launcherPackage = (project in file("."))
       if !linuxX86Tar.exists && !isWindows && sbtIncludeSbtn then
         IO.touch(linuxX86Tar)
         val url = new URI(s"$baseUrl/v$v/$linuxX86ImageTar").toURL
-        val connection = url.openConnection()
+        val connection = openConnection(url)
         val input = connection.getInputStream
         val writer = new java.io.BufferedOutputStream(new java.io.FileOutputStream(linuxX86Tar))
         try input.transferTo(writer)
@@ -181,7 +198,7 @@ val launcherPackage = (project in file("."))
       if !linuxAarch64Tar.exists && !isWindows && sbtIncludeSbtn then
         IO.touch(linuxAarch64Tar)
         val url = new URI(s"$baseUrl/v$v/$linuxAarch64ImageTar").toURL
-        val connection = url.openConnection()
+        val connection = openConnection(url)
         val input = connection.getInputStream
         val writer = new java.io.BufferedOutputStream(new java.io.FileOutputStream(linuxAarch64Tar))
         try input.transferTo(writer)
@@ -195,7 +212,7 @@ val launcherPackage = (project in file("."))
       if !windowsZip.exists && sbtIncludeSbtn then
         IO.touch(windowsZip)
         val url = new URI(s"$baseUrl/v$v/$windowsImageZip").toURL
-        val connection = url.openConnection()
+        val connection = openConnection(url)
         val input = connection.getInputStream
         val writer = new java.io.BufferedOutputStream(new java.io.FileOutputStream(windowsZip))
         try input.transferTo(writer)
@@ -461,7 +478,7 @@ def downloadUrl(uri: URI, out: File): Unit =
   if !out.exists then
     IO.touch(out)
     val url = new URI(uri.toString).toURL
-    val connection = url.openConnection()
+    val connection = openConnection(url)
     val input = connection.getInputStream
     val writer = new java.io.BufferedOutputStream(new java.io.FileOutputStream(out))
     try input.transferTo(writer)
@@ -510,16 +527,20 @@ lazy val dist = (project in file("dist"))
     exportRepoCsrDirectory := exportRepoDirectory.value,
     exportRepoUsingCoursier := {
       val outDirectory = exportRepoCsrDirectory.value
-      val csr =
-        if isWindows then (LocalRootProject / baseDirectory).value / "bin" / "coursier.bat"
-        else (LocalRootProject / baseDirectory).value / "bin" / "coursier"
+      val csr = (LocalRootProject / baseDirectory).value / "bin" / "coursier"
+      val java = file(sys.props("java.home")) / "bin" / "java"
       val cache = target.value / "coursier"
       IO.delete(cache)
       val v = sbtVersionToRelease
-      s"$csr fetch --cache $cache org.scala-sbt:sbt:$v".!
-      s"$csr fetch --cache $cache ${colonName(jansi)}".!
-      s"$csr fetch --cache $cache ${colonName(scala212Compiler)}".!
-      s"$csr fetch --cache $cache ${colonName(scala212Xml)}".!
+      val userAgent = downloadUserAgent("coursier")
+      def fetch(args: String*): Int =
+        val bootstrap = Seq(java.toString, s"-Dhttp.agent=$userAgent", "-jar", csr.toString)
+        val opts = Seq("fetch", "--cache", cache.toString, "--user-agent", userAgent)
+        (bootstrap ++ opts ++ args).!
+      fetch(s"org.scala-sbt:sbt:$v")
+      fetch(colonName(jansi))
+      fetch(colonName(scala212Compiler))
+      fetch(colonName(scala212Xml))
       val mavenCache = cache / "https" / "repo1.maven.org" / "maven2"
       val compilerBridgeVer = IO
         .listFiles(mavenCache / "org" / "scala-sbt" / "compiler-bridge_2.12", DirectoryFilter)
@@ -528,10 +549,10 @@ lazy val dist = (project in file("dist"))
       compilerBridgeVer match
         case Some(bridgeDir) =>
           val bridgeVer = bridgeDir.getName
-          s"$csr fetch --cache $cache --sources org.scala-sbt:compiler-bridge_2.10:$bridgeVer".!
-          s"$csr fetch --cache $cache --sources org.scala-sbt:compiler-bridge_2.11:$bridgeVer".!
-          s"$csr fetch --cache $cache --sources org.scala-sbt:compiler-bridge_2.12:$bridgeVer".!
-          s"$csr fetch --cache $cache --sources org.scala-sbt:compiler-bridge_2.13:$bridgeVer".!
+          fetch("--sources", s"org.scala-sbt:compiler-bridge_2.10:$bridgeVer")
+          fetch("--sources", s"org.scala-sbt:compiler-bridge_2.11:$bridgeVer")
+          fetch("--sources", s"org.scala-sbt:compiler-bridge_2.12:$bridgeVer")
+          fetch("--sources", s"org.scala-sbt:compiler-bridge_2.13:$bridgeVer")
         case _ =>
           sys.error("bridge not found")
       IO.copyDirectory(mavenCache, outDirectory, true, true)
