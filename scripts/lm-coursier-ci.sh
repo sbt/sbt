@@ -12,11 +12,17 @@ set -euvx
 
 if [ "$(expr substr $(uname -s) 1 5 2>/dev/null)" == "Linux" ]; then
   SBT="sbt"
+  COURSIER="$(pwd)/launcher-package/bin/coursier"
 elif [ "$(uname)" == "Darwin" ]; then
   SBT="sbt"
+  COURSIER="$(pwd)/launcher-package/bin/coursier"
 else
   SBT="sbt.bat"
+  COURSIER="$(pwd)/launcher-package/bin/coursier.bat"
 fi
+
+# The test repository's own coursier predates the User-Agent Maven Central asks for
+export COURSIER
 
 # publishing locally to ensure shading runs fine
 ./lm-coursier/metadata/scripts/with-test-repo.sh $SBT --server \
