@@ -2,22 +2,55 @@ package sbt
 package internal
 
 import build.bazel.remote.execution.v2.{
+  ActionCacheGrpc,
   BatchReadBlobsResponse,
   BatchUpdateBlobsResponse,
   Digest as XDigest
 }
 import com.eed3si9n.remoteapis.shaded.com.google.rpc.Status as RpcStatus
+import com.eed3si9n.remoteapis.shaded.io.grpc.{
+  Grpc,
+  InsecureServerCredentials,
+  Metadata,
+  ServerCall,
+  ServerCallHandler,
+  ServerInterceptor,
+  ServerInterceptors
+}
 import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.{ ConcurrentLinkedQueue, TimeUnit }
 import sbt.internal.inc.PlainVirtualFileConverter
 import sbt.internal.util.StringVirtualFile1
-import sbt.util.{ Digest, DiskActionCacheStore }
+import sbt.util.{ Digest, DiskActionCacheStore, GetActionResultRequest }
 import scala.concurrent.duration.*
+import scala.jdk.CollectionConverters.*
 import xsbti.VirtualFile
 
 object GrpcActionCacheStoreTest extends verify.BasicTestSuite:
+  private val userAgent = "sbt/2.1 (+https://www.scala-sbt.org/)"
+
+  test("requests send the sbt User-Agent"):
+    val interceptor = new RecordingInterceptor
+    val service = new ActionCacheGrpc.ActionCacheImplBase {}
+    val server = Grpc
+      .newServerBuilderForPort(0, InsecureServerCredentials.create())
+      .addService(ServerInterceptors.intercept(service, interceptor))
+      .build()
+      .start()
+    try
+      val base = Files.createTempDirectory("grpc-action-cache-test")
+      val disk = DiskActionCacheStore(base, PlainVirtualFileConverter.converter)
+      val uri = new URI(s"grpc://127.0.0.1:${server.getPort}")
+      val store = GrpcActionCacheStore(uri, None, None, None, Nil, disk, 30.seconds, userAgent)
+      val actionDigest = Digest.sha256Hash("action".getBytes("UTF-8"))
+      assert(store.get(GetActionResultRequest(actionDigest)).isLeft)
+      val received = interceptor.userAgents.asScala.toList
+      assert(received.nonEmpty)
+      assert(received.forall(_.startsWith(userAgent + " grpc-java")))
+    finally server.shutdownNow()
+
   test("chunkBytes"):
     val actual = GrpcActionCacheStore.chunkBytes(0L)
     assert(actual == Nil)
@@ -139,5 +172,24 @@ object GrpcActionCacheStoreTest extends verify.BasicTestSuite:
     val disk = DiskActionCacheStore(base, PlainVirtualFileConverter.converter)
     // A plaintext URI is enough to build the stubs; no connection is opened by reading
     // CallOptions, so no server is required.
-    GrpcActionCacheStore(new URI("grpc://localhost:1"), None, None, None, Nil, disk, requestTimeout)
+    GrpcActionCacheStore(
+      new URI("grpc://localhost:1"),
+      None,
+      None,
+      None,
+      Nil,
+      disk,
+      requestTimeout,
+      userAgent
+    )
+
+  private class RecordingInterceptor extends ServerInterceptor:
+    val userAgents = new ConcurrentLinkedQueue[String]
+    override def interceptCall[A, B](
+        call: ServerCall[A, B],
+        headers: Metadata,
+        next: ServerCallHandler[A, B]
+    ): ServerCall.Listener[A] =
+      userAgents.add(headers.get(Metadata.Key.of("user-agent", Metadata.ASCII_STRING_MARSHALLER)))
+      next.startCall(call, headers)
 end GrpcActionCacheStoreTest

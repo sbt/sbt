@@ -443,10 +443,11 @@ private[sbt] object LibraryManagement:
    * Fetches the latest Scala 3 release candidate version from Maven Central.
    * Results are cached for 24 hours.
    *
+   * @param sbtVersion The running sbt version, sent in the User-Agent
    * @param log Logger for debug output
    * @return The latest Scala 3 RC version string (e.g., "3.8.1-RC1")
    */
-  def fetchLatestScala3RC(log: Logger): String =
+  def fetchLatestScala3RC(sbtVersion: String, log: Logger): String =
     scala3RCCacheLock.synchronized {
       val now = System.currentTimeMillis()
       cachedScala3RC match
@@ -455,22 +456,29 @@ private[sbt] object LibraryManagement:
           version
         case _ =>
           log.info("Fetching latest Scala 3 release candidate from Maven Central...")
-          val version = fetchScala3RCFromMaven(log)
+          val version =
+            fetchScala3RCFromMaven(scala3MetadataUrl, UserAgent.default(sbtVersion), log)
           cachedScala3RC = Some((version, now))
           version
     }
 
-  private def fetchScala3RCFromMaven(log: Logger): String =
+  private val scala3MetadataUrl =
+    "https://repo1.maven.org/maven2/org/scala-lang/scala3-library_3/maven-metadata.xml"
+
+  private[sbt] def fetchScala3RCFromMaven(
+      metadataUrl: String,
+      userAgent: String,
+      log: Logger
+  ): String =
     import scala.util.Using
     import java.net.{ HttpURLConnection, URI }
     import scala.xml.XML
 
-    val metadataUrl =
-      "https://repo1.maven.org/maven2/org/scala-lang/scala3-library_3/maven-metadata.xml"
     val uri = new URI(metadataUrl)
     val conn = uri.toURL.openConnection().asInstanceOf[HttpURLConnection]
     conn.setConnectTimeout(10000)
     conn.setReadTimeout(30000)
+    conn.setRequestProperty("User-Agent", userAgent)
 
     try
       val xml = Using.resource(conn.getInputStream) { is =>
@@ -503,20 +511,21 @@ private[sbt] object LibraryManagement:
    * - "3-latest.candidate" - resolves to the latest Scala 3 RC
    *
    * @param version The version string (may be dynamic or concrete)
+   * @param sbtVersion The running sbt version, sent in the User-Agent
    * @param log Logger for debug output
    * @return The resolved concrete version string
    */
-  def resolveDynamicScalaVersion(version: String, log: Logger): String =
+  def resolveDynamicScalaVersion(version: String, sbtVersion: String, log: Logger): String =
     version match
-      case "3-latest.candidate" => fetchLatestScala3RC(log)
+      case "3-latest.candidate" => fetchLatestScala3RC(sbtVersion, log)
       case other                => other
 
   /**
    * Resolves a dynamic Scala version string to a concrete version.
    * Uses a silent logger for background resolution.
    */
-  def resolveDynamicScalaVersion(version: String): String =
-    resolveDynamicScalaVersion(version, Logger.Null)
+  def resolveDynamicScalaVersion(version: String, sbtVersion: String): String =
+    resolveDynamicScalaVersion(version, sbtVersion, Logger.Null)
 
   /**
    * Checks if a version string is a dynamic version that needs resolution.

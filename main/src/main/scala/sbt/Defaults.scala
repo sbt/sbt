@@ -835,7 +835,7 @@ object Defaults extends BuildCommon with DefExtra:
         scalaDynVersion := {
           val sv = scalaVersion.value
           val log = streams.value.log
-          LibraryManagement.resolveDynamicScalaVersion(sv, log)
+          LibraryManagement.resolveDynamicScalaVersion(sv, sbtVersion.value, log)
         }
       ),
       consoleProject := ConsoleProject.consoleProjectTask.value,
@@ -3551,8 +3551,8 @@ object Classpaths:
     scalaModuleInfo := (scalaModuleInfo or (
       Def.setting {
         // Resolve dynamic Scala version for scalaModuleInfo
-        val resolvedScalaVersion =
-          LibraryManagement.resolveDynamicScalaVersion((update / scalaVersion).value)
+        val resolvedScalaVersion = LibraryManagement
+          .resolveDynamicScalaVersion((update / scalaVersion).value, sbtVersion.value)
         Option(
           ScalaModuleInfo(
             resolvedScalaVersion,
@@ -3750,7 +3750,8 @@ object Classpaths:
           csrProject.value.withPublications(csrPublications.value),
           allCredentials.value,
           knownResolvers,
-          CrossVersion(projectID.value, scalaModuleInfo.value)
+          CrossVersion(projectID.value, scalaModuleInfo.value),
+          Some(UserAgent.default(appConfiguration.value.provider.id.version))
         )
       )
     },
@@ -3845,7 +3846,7 @@ object Classpaths:
       sbtPlugin.value,
       scalaOrganization.value,
       // Resolve dynamic Scala version (e.g., "3-latest.candidate" -> "3.8.1-RC1")
-      LibraryManagement.resolveDynamicScalaVersion(scalaVersion.value)
+      LibraryManagement.resolveDynamicScalaVersion(scalaVersion.value, sbtVersion.value)
     ),
     // Override the default to handle mixing in the sbtPlugin + scala dependencies.
     allDependencies := Def.uncached {
@@ -3858,7 +3859,8 @@ object Classpaths:
         else base
       val scalaOrg = scalaOrganization.value
       // Resolve dynamic Scala version (e.g., "3-latest.candidate" -> "3.8.1-RC1")
-      val version = LibraryManagement.resolveDynamicScalaVersion(scalaVersion.value)
+      val version =
+        LibraryManagement.resolveDynamicScalaVersion(scalaVersion.value, sbtVersion.value)
       val extResolvers = externalResolvers.value
       val allToolDeps =
         if scalaHome.value.isDefined || scalaModuleInfo.value.isEmpty || !managedScalaInstance.value

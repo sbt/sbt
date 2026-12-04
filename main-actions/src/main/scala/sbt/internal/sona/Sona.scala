@@ -178,6 +178,13 @@ object Sona:
   def host: String = SonaClient.host
   def oauthClient(userName: String, userToken: String, uploadRequestTimeout: FiniteDuration): Sona =
     new Sona(SonaClient.oauthClient(userName, userToken, uploadRequestTimeout))
+  def oauthClient(
+      userName: String,
+      userToken: String,
+      uploadRequestTimeout: FiniteDuration,
+      userAgent: String
+  ): Sona =
+    new Sona(SonaClient.oauthClient(userName, userToken, uploadRequestTimeout, userAgent))
 
 object SonaClient:
   import sbt.internal.sona.codec.JsonProtocol.given
@@ -203,6 +210,20 @@ object SonaClient:
       uploadRequestTimeout: FiniteDuration
   ): SonaClient =
     new SonaClient(OAuthClient(userName, userToken), uploadRequestTimeout)
+  def oauthClient(
+      userName: String,
+      userToken: String,
+      uploadRequestTimeout: FiniteDuration,
+      userAgent: String
+  ): SonaClient =
+    new SonaClient(oauthTransform(userName, userToken, userAgent), uploadRequestTimeout)
+
+  private[sona] def oauthTransform(
+      userName: String,
+      userToken: String,
+      userAgent: String
+  ): Request => Request =
+    OAuthClient(userName, userToken).andThen(_.addHeaders("User-Agent" -> userAgent))
 
   /**
    * @note non-private visibility only for the tests
