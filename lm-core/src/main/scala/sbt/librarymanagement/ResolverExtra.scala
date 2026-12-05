@@ -106,11 +106,27 @@ private[librarymanagement] abstract class ResolverFunctions:
   val DefaultMavenRepository =
     MavenRepository("public", "https://repo1.maven.org/maven2/")
   val JavaNet2Repository = MavenRepository(JavaNet2RepositoryName, JavaNet2RepositoryRoot)
+  val GoogleMavenCentralRoot = "https://maven-central.storage-download.googleapis.com/maven2/"
+  val GoogleMavenCentralEuRoot = "https://maven-central-eu.storage-download.googleapis.com/maven2/"
+  val GoogleMavenCentralAsiaRoot =
+    "https://maven-central-asia.storage-download.googleapis.com/maven2/"
 
   def mavenCentral: Resolver = DefaultMavenRepository
   def defaults: Vector[Resolver] = Vector(mavenCentral)
   def scalaNightlyRepository: Resolver =
     MavenRepository("The Scala Nightly Repository", ScalaNightlyRepository)
+
+  /** Google's mirror of Maven Central, known to Coursier as `gcs`. */
+  def googleMavenCentral: MavenRepository =
+    MavenRepository("google-maven-central", GoogleMavenCentralRoot)
+
+  /** Google's mirror of Maven Central in the EU, known to Coursier as `gcs-eu`. */
+  def googleMavenCentralEu: MavenRepository =
+    MavenRepository("google-maven-central-eu", GoogleMavenCentralEuRoot)
+
+  /** Google's mirror of Maven Central in Asia, known to Coursier as `gcs-asia`. */
+  def googleMavenCentralAsia: MavenRepository =
+    MavenRepository("google-maven-central-asia", GoogleMavenCentralAsiaRoot)
 
   // obsolete: kept only for launcher compatibility
   private[sbt] val ScalaToolsReleasesName = "Sonatype OSS Releases"
