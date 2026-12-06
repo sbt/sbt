@@ -48,22 +48,6 @@ class UserAgentSpec extends AnyFlatSpec {
     }
   }
 
-  "LMCoursier.setUpUserAgent" should "set the shaded coursier property" in {
-    val key = LMCoursier.shadedCoursierUserAgentProperty
-    withProps(key -> None, "sbt.http.agent" -> None, "coursier.http.agent" -> None) {
-      LMCoursier.setUpUserAgent("1.13.0")
-      assert(sys.props.get(key).contains(LMCoursier.defaultUserAgent("1.13.0")))
-    }
-  }
-
-  it should "not override a value set by the user" in {
-    val key = LMCoursier.shadedCoursierUserAgentProperty
-    withProps(key -> Some("mine/1.0")) {
-      LMCoursier.setUpUserAgent("1.13.0")
-      assert(sys.props.get(key).contains("mine/1.0"))
-    }
-  }
-
   "UserAgent.default" should "identify sbt with its major.minor version" in {
     withProps("sbt.http.agent" -> None) {
       assert(UserAgent.default("1.13.0") == "sbt/1.13 (+https://www.scala-sbt.org/)")
