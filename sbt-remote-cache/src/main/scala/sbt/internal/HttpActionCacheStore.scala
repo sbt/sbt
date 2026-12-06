@@ -3,6 +3,7 @@ package internal
 
 import build.bazel.remote.execution.v2.ActionResult as XActionResult
 import gigahorse.{ Config, HttpVersionPolicy, InMemoryBody, Request, StatusError }
+import gigahorse.shaded.apache.org.apache.hc.core5.http.Header as XHeader
 import gigahorse.support.apachehttp.{ ApacheByteStreamHandler, ApacheHttpClient, Gigahorse }
 import java.net.URI
 import java.nio.ByteBuffer
@@ -100,11 +101,18 @@ object HttpActionCacheStore:
   private[sbt] final class RedirectTargetError(val status: Int)
       extends RuntimeException(s"Redirect target returned $status")
 
+  private final case class Redirect(status: Int, location: String)
+
+  /** Completes with the redirect on the left, or the downloaded file on the right. */
   private class DownloadHandler(target: Path)
-      extends ApacheByteStreamHandler[Option[Path]]
+      extends ApacheByteStreamHandler[Either[Redirect, Option[Path]]]
       with AutoCloseable:
     private var status: Int = 0
+    private var location: Option[String] = None
     private var channel: Option[FileChannel] = None
+
+    override def onHeadersReceived(headers: List[XHeader]): Unit =
+      location = headers.find(_.getName().equalsIgnoreCase("Location")).map(_.getValue())
 
     override def onStatusReceived(code: Int): Unit =
       status = code
@@ -117,12 +125,13 @@ object HttpActionCacheStore:
       channel.foreach: ch =>
         while buf.hasRemaining() do ch.write(buf)
 
-    override def onCompleted(): Option[Path] =
+    override def onCompleted(): Either[Redirect, Option[Path]] =
       close()
-      status match
-        case 200 => Some(target)
-        case 404 => None
-        case _   => throw StatusError(status)
+      (status, location) match
+        case (200, _)                       => Right(Some(target))
+        case (404, _)                       => Right(None)
+        case (s, Some(loc)) if s / 100 == 3 => Left(Redirect(s, loc))
+        case _                              => throw StatusError(status)
 
     override def close(): Unit =
       channel.foreach(_.close())
@@ -146,7 +155,7 @@ class HttpActionCacheStore private (
     requestTimeout: FiniteDuration,
 ) extends AbstractActionCacheStore
     with AutoCloseable:
-  import HttpActionCacheStore.{ DownloadHandler, RedirectTargetError }
+  import HttpActionCacheStore.{ DownloadHandler, Redirect, RedirectTargetError }
 
   private val awaitTimeout = requestTimeout + 2.seconds
   private given ExecutionContext = ExecutionContext.parasitic
@@ -226,31 +235,23 @@ class HttpActionCacheStore private (
    */
   private def downloadBlob(digest: Digest): Future[Option[Path]] =
     val req = casRequest(digest).withFollowRedirects(false)
-    download(req, digest).recoverWith:
-      case e: StatusError if isRedirect(e.status) =>
-        http
-          .processFull(req)
-          .flatMap: res =>
-            res.header("Location") match
-              case Some(location) if isRedirect(res.status) =>
-                download(Gigahorse.url(URI(req.url).resolve(location).toString), digest)
-                  .recoverWith { case e: StatusError =>
-                    Future.failed(RedirectTargetError(e.status))
-                  }
-                  .flatMap:
-                    case None  => Future.failed(RedirectTargetError(404))
-                    case found => Future.successful(found)
-              case _ => Future.failed(e)
+    download(req, digest).flatMap:
+      case Right(found)   => Future.successful(found)
+      case Left(redirect) =>
+        download(Gigahorse.url(URI(req.url).resolve(redirect.location).toString), digest)
+          .recoverWith { case e: StatusError => Future.failed(RedirectTargetError(e.status)) }
+          .flatMap:
+            case Right(Some(path)) => Future.successful(Some(path))
+            case Right(None)       => Future.failed(RedirectTargetError(404))
+            case Left(again)       => Future.failed(RedirectTargetError(again.status))
 
-  private def isRedirect(status: Int): Boolean = Set(301, 302, 303, 307, 308)(status)
-
-  private def download(req: Request, digest: Digest): Future[Option[Path]] =
+  private def download(req: Request, digest: Digest): Future[Either[Redirect, Option[Path]]] =
     val tempFile = disk.casBase.resolve(s"${UUID.randomUUID()}.part")
     val handler = DownloadHandler(tempFile)
     http
       .processByteStream(req, handler)
-      .recover { case e: StatusError if e.status == 404 => None }
-      .map(_.map(disk.putBlobInternal(_, digest)))
+      .recover { case e: StatusError if e.status == 404 => Right(None) }
+      .map(_.map(_.map(disk.putBlobInternal(_, digest))))
       .andThen: _ =>
         handler.close()
         Files.deleteIfExists(tempFile)

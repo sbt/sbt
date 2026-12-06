@@ -199,6 +199,7 @@ object HttpActionCacheStoreTest extends verify.BasicTestSuite:
           Using.resource(newStore(remote.uri, headers)): store =>
             assert(store.syncBlobs(Seq[HashedVirtualFileRef](blob), out).size == 1)
             assert(IO.read(out.resolve("blob.txt").toFile) == "content")
+          assert(remote.recorded.count(_.method == "GET") == 1)
         assert(storage.recorded.nonEmpty)
         assert(storage.recorded.forall(!_.headers.contains("authorization")))
 
