@@ -1,0 +1,14 @@
+# sbt's resolvers that the build's resolvers already point to don't go first
+> checkBuildOrder
+
+# by default, local goes before Maven Central, as in ordinary projects
+> set externalResolvers := Resolver.combineDefaultResolvers(Vector.empty)
+> checkDefaultOrder
+
+# the others still do
+> set externalResolvers := Vector(Resolver.defaultLocal)
+> checkSbtResolversFirst
+
+# only in plugin builds
+> set sbtPlugin := false
+> checkNoSbtResolvers
