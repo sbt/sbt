@@ -26,19 +26,33 @@ object ResolutionRun:
    * only when COURSIER_MAVEN_SETTINGS (or coursier.maven-settings) is set explicitly,
    * since a settings.xml mirror of `*` would otherwise shadow the resolvers of the build.
    * See https://github.com/sbt/sbt/issues/9821
+   * COURSIER_PREFER_CENTRAL_MIRROR comes last, so that other mirrors of Maven Central win.
    */
   lazy val defaultMirrors: Seq[Mirror] =
-    CoursierEnv.defaultMirrors(
+    mirrorsFrom(
       CoursierEnv.mirrors.read(),
       CoursierEnv.mirrorsExtra.read(),
       CoursierEnv.scalaCliConfig.read(),
-      CacheEnv.configDir.read()
-    ) ++
-      mavenSettingsMirrors(
-        CoursierEnv.mavenSettings.read(),
-        CoursierEnv.mavenHome.read(),
-        CoursierEnv.mavenHomeFallback.read()
-      )
+      CacheEnv.configDir.read(),
+      CoursierEnv.mavenSettings.read(),
+      CoursierEnv.mavenHome.read(),
+      CoursierEnv.mavenHomeFallback.read(),
+      CoursierEnv.preferCentralMirror.read()
+    )
+
+  private[lmcoursier] def mirrorsFrom(
+      mirrors: EnvValues,
+      mirrorsExtra: EnvValues,
+      scalaCliConfig: EnvValues,
+      configDir: EnvValues,
+      mavenSettings: EnvValues,
+      mavenHome: EnvValues,
+      mavenHomeFallback: EnvValues,
+      preferCentralMirror: EnvValues
+  ): Seq[Mirror] =
+    CoursierEnv.defaultMirrors(mirrors, mirrorsExtra, scalaCliConfig, configDir) ++
+      mavenSettingsMirrors(mavenSettings, mavenHome, mavenHomeFallback) ++
+      CoursierEnv.preferredCentralMirrors(preferCentralMirror)
 
   private[lmcoursier] def mavenSettingsMirrors(
       mavenSettings: EnvValues,
