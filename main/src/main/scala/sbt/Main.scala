@@ -60,8 +60,6 @@ private[sbt] object xMain {
   }
   private[sbt] def run(configuration: xsbti.AppConfiguration): xsbti.MainResult = {
     try {
-      // before anything gets a chance to download through coursier
-      sbt.coursierint.LMCoursier.setUpUserAgent(configuration.provider.id.version)
       import BasicCommandStrings.{ DashDashClient, DashDashServer, runEarly }
       import BasicCommands.early
       import BuiltinCommands.defaults

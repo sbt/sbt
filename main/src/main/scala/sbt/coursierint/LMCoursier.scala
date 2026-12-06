@@ -55,20 +55,6 @@ object LMCoursier {
       s"$cs ${UserAgent.sbt(sbtVersion)}".trim
     }
 
-  /**
-   * lm-coursier-shaded doesn't let us pass a User-Agent through [[CoursierConfiguration]], but its
-   * shaded coursier reads one from a relocated `coursier.http.agent` Java property, once, before
-   * its first download. Set it, unless the user already did.
-   */
-  private[sbt] def setUpUserAgent(sbtVersion: String): Unit =
-    if (sys.props.get(shadedCoursierUserAgentProperty).isEmpty) {
-      System.setProperty(shadedCoursierUserAgentProperty, defaultUserAgent(sbtVersion))
-      ()
-    }
-
-  private[sbt] final val shadedCoursierUserAgentProperty =
-    "lmcoursier.internal.shaded.coursier.http.agent"
-
   def defaultCacheLocation: File = {
     def absoluteFile(path: String): File = new File(path).getAbsoluteFile()
     def windowsCacheDirectory: File = {
@@ -312,7 +298,6 @@ object LMCoursier {
       case Some(uc) => uc.missingOk
       case _        => false
     }
-    setUpUserAgent(appConfig.provider.id.version)
     CoursierConfiguration()
       .withResolvers(rs.toVector)
       .withInterProjectDependencies(interProjectDependencies.toVector)
@@ -339,6 +324,7 @@ object LMCoursier {
       .withMissingOk(missingOk)
       .withSameVersions(sameVersions)
       .withEnableDependencyOverrides(enableDependencyOverrides)
+      .withUserAgent(Some(defaultUserAgent(appConfig.provider.id.version)))
   }
 
   def coursierConfigurationTask: Def.Initialize[Task[CoursierConfiguration]] = Def.task {
