@@ -10,13 +10,16 @@ import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
 /**
- * An in-process stand-in for the HTTP/1.1 REST API of bazel-remote, reproducing the
- * behavior observed with bazel-remote 2.6.2. bazel-remote itself accepts SHA-256 only;
- * `algorithm` stands in for a server configured with another digest function.
+ * An in-process stand-in for the bazel-remote 2.6.2 HTTP/1.1 REST API. `algorithm` stands in
+ * for another digest function (bazel-remote accepts SHA-256 only), and `redirectBlobs` for a
+ * server that answers a blob download with a 302 to the Location it gives for the path.
  */
 // scruff: ignore(no_default_param)
-class FakeBazelRemote(algorithm: String = "SHA-256", readOnly: Boolean = false)
-    extends AutoCloseable:
+class FakeBazelRemote(
+    algorithm: String = "SHA-256",
+    readOnly: Boolean = false,
+    redirectBlobs: String => Option[String] = _ => None,
+) extends AutoCloseable:
   val ac: ConcurrentHashMap[String, Array[Byte]] = ConcurrentHashMap()
   val cas: ConcurrentHashMap[String, Array[Byte]] = ConcurrentHashMap()
   val requests: ConcurrentLinkedQueue[FakeBazelRemote.Recorded] = ConcurrentLinkedQueue()
@@ -55,6 +58,9 @@ class FakeBazelRemote(algorithm: String = "SHA-256", readOnly: Boolean = false)
             case "PUT"                                          =>
               store.put(key, body)
               respond(exchange, 200)
+            case "GET" if kind == "cas" && redirectBlobs(path).nonEmpty =>
+              exchange.getResponseHeaders().set("Location", redirectBlobs(path).get)
+              respond(exchange, 302)
             case "GET" | "HEAD" =>
               Option(store.get(key)) match
                 case Some(bytes) if kind == "cas" || blobsPresent(bytes) =>
@@ -62,6 +68,7 @@ class FakeBazelRemote(algorithm: String = "SHA-256", readOnly: Boolean = false)
                 case _ => respond(exchange, 404)
             case _ => respond(exchange, 405)
         case _ => respond(exchange, 400)
+      end match
     catch case NonFatal(_) => respond(exchange, 500)
 
   private def respond(

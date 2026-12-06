@@ -3,6 +3,7 @@ package internal
 
 import build.bazel.remote.execution.v2.ActionResult as XActionResult
 import gigahorse.{ Config, HttpVersionPolicy, InMemoryBody, Request, StatusError }
+import gigahorse.shaded.apache.org.apache.hc.core5.http.Header as XHeader
 import gigahorse.support.apachehttp.{ ApacheByteStreamHandler, ApacheHttpClient, Gigahorse }
 import java.net.URI
 import java.nio.ByteBuffer
@@ -21,7 +22,7 @@ import sbt.util.{
 }
 import scala.concurrent.{ Await, ExecutionContext, Future }
 import scala.concurrent.duration.*
-import scala.util.Using
+import scala.util.{ Failure, Using }
 import scala.util.control.NonFatal
 import xsbti.{ HashedVirtualFileRef, PathBasedFile, VirtualFile }
 
@@ -93,11 +94,28 @@ object HttpActionCacheStore:
     if headers.exists(_._1.equalsIgnoreCase("user-agent")) then headers
     else headers :+ ("User-Agent" -> userAgent)
 
+  /**
+   * A failed download from the host a blob was redirected to. It fails only that restore, so it
+   * is not a StatusError, and its message leaves out the URL, which may be signed.
+   */
+  private[sbt] final class RedirectTargetError(reason: String)
+      extends RuntimeException(s"Redirect target $reason")
+
+  private final case class Redirect(status: Int, location: String)
+
+  private val redirectStatuses = Set(301, 302, 303, 307, 308)
+  private val maxRedirects = 5
+
+  /** Completes with a redirect on the left, or on the right the file, or None for a 404. */
   private class DownloadHandler(target: Path)
-      extends ApacheByteStreamHandler[Option[Path]]
+      extends ApacheByteStreamHandler[Either[Redirect, Option[Path]]]
       with AutoCloseable:
     private var status: Int = 0
+    private var location: Option[String] = None
     private var channel: Option[FileChannel] = None
+
+    override def onHeadersReceived(headers: List[XHeader]): Unit =
+      location = headers.find(_.getName().equalsIgnoreCase("Location")).map(_.getValue())
 
     override def onStatusReceived(code: Int): Unit =
       status = code
@@ -110,12 +128,13 @@ object HttpActionCacheStore:
       channel.foreach: ch =>
         while buf.hasRemaining() do ch.write(buf)
 
-    override def onCompleted(): Option[Path] =
+    override def onCompleted(): Either[Redirect, Option[Path]] =
       close()
-      status match
-        case 200 => Some(target)
-        case 404 => None
-        case _   => throw StatusError(status)
+      (status, location) match
+        case (200, _)                              => Right(Some(target))
+        case (404, _)                              => Right(None)
+        case (s, Some(loc)) if redirectStatuses(s) => Left(Redirect(s, loc))
+        case _                                     => throw StatusError(status)
 
     override def close(): Unit =
       channel.foreach(_.close())
@@ -139,7 +158,7 @@ class HttpActionCacheStore private (
     requestTimeout: FiniteDuration,
 ) extends AbstractActionCacheStore
     with AutoCloseable:
-  import HttpActionCacheStore.DownloadHandler
+  import HttpActionCacheStore.{ DownloadHandler, Redirect, RedirectTargetError, maxRedirects }
 
   private val awaitTimeout = requestTimeout + 2.seconds
   private given ExecutionContext = ExecutionContext.parasitic
@@ -198,8 +217,8 @@ class HttpActionCacheStore private (
     refs.filter(r => BazelRemote.isSupported(r) && found(Digest(r)))
 
   /**
-   * A blob missing from the remote is skipped, whereas any other failure is thrown
-   * so that the caller falls back to running the task.
+   * A blob the remote reports missing is skipped, whereas any other failure, including a missing
+   * blob at a redirect target, is thrown so that the caller falls back to running the task.
    */
   override def syncBlobs(refs: Seq[HashedVirtualFileRef], outputDirectory: Path): Seq[Path] =
     val digests = refs.filter(BazelRemote.isSupported).map(Digest(_)).distinct
@@ -212,13 +231,54 @@ class HttpActionCacheStore private (
         casFiles.get(Digest(r)).map(disk.syncFile(r, _, outputDirectory))
       else None
 
+  /**
+   * Every redirect is followed here, so the headers go only to the cache's own host and other hosts
+   * get just the User-Agent. A failure at a target fails only this restore, and its error message
+   * leaves out the URL.
+   */
   private def downloadBlob(digest: Digest): Future[Option[Path]] =
+    val req = casRequest(digest).withFollowRedirects(false)
+    download(req, digest).flatMap:
+      case Right(found)   => Future.successful(found)
+      case Left(redirect) =>
+        followRedirect(URI(req.url), redirect.location, digest, maxRedirects).transform:
+          case Failure(e: RedirectTargetError) => Failure(e)
+          case Failure(e: StatusError) => Failure(RedirectTargetError(s"returned ${e.status}"))
+          case Failure(e) => Failure(RedirectTargetError(s"failed: ${e.getClass.getSimpleName}"))
+          case found      => found
+
+  private def followRedirect(
+      from: URI,
+      location: String,
+      digest: Digest,
+      hopsLeft: Int
+  ): Future[Option[Path]] =
+    Future(from.resolve(location)).flatMap: target =>
+      download(redirectRequest(target), digest).flatMap:
+        case Right(Some(path))          => Future.successful(Some(path))
+        case Right(None)                => Future.failed(RedirectTargetError("returned 404"))
+        case Left(next) if hopsLeft > 1 =>
+          followRedirect(target, next.location, digest, hopsLeft - 1)
+        case Left(_) =>
+          Future.failed(RedirectTargetError(s"redirected more than $maxRedirects times"))
+
+  private def redirectRequest(target: URI): Request =
+    val cache = URI(baseUrl)
+    val sameHost = target.getScheme == cache.getScheme &&
+      cache.getHost.equalsIgnoreCase(target.getHost) && portOf(target) == portOf(cache)
+    val kept = headers.filter((name, _) => sameHost || name.equalsIgnoreCase("user-agent"))
+    Gigahorse.url(target.toString).addHeaders(kept*).withFollowRedirects(false)
+
+  private def portOf(uri: URI): Int =
+    if uri.getPort != -1 then uri.getPort else if uri.getScheme == "https" then 443 else 80
+
+  private def download(req: Request, digest: Digest): Future[Either[Redirect, Option[Path]]] =
     val tempFile = disk.casBase.resolve(s"${UUID.randomUUID()}.part")
     val handler = DownloadHandler(tempFile)
     http
-      .processByteStream(casRequest(digest), handler)
-      .recover { case e: StatusError if e.status == 404 => None }
-      .map(_.map(disk.putBlobInternal(_, digest)))
+      .processByteStream(req, handler)
+      .recover { case e: StatusError if e.status == 404 => Right(None) }
+      .map(_.map(_.map(disk.putBlobInternal(_, digest))))
       .andThen: _ =>
         handler.close()
         Files.deleteIfExists(tempFile)
