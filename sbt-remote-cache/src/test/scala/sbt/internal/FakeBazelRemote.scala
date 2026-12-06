@@ -12,7 +12,8 @@ import scala.util.control.NonFatal
 /**
  * An in-process stand-in for the HTTP/1.1 REST API of bazel-remote, reproducing the
  * behavior observed with bazel-remote 2.6.2. bazel-remote itself accepts SHA-256 only;
- * `algorithm` stands in for a server configured with another digest function.
+ * `algorithm` stands in for a server configured with another digest function, and
+ * `redirectBlobsTo` for a server that redirects blob downloads, except those under its path.
  */
 // scruff: ignore(no_default_param)
 class FakeBazelRemote(
@@ -58,7 +59,10 @@ class FakeBazelRemote(
             case "PUT"                                          =>
               store.put(key, body)
               respond(exchange, 200)
-            case "GET" if kind == "cas" && redirectBlobsTo.nonEmpty =>
+            case "GET"
+                if kind == "cas" &&
+                  redirectBlobsTo
+                    .exists(to => to.getPath.isEmpty || !path.startsWith(to.getPath)) =>
               exchange.getResponseHeaders().set("Location", s"${redirectBlobsTo.get}$path")
               respond(exchange, 302)
             case "GET" | "HEAD" =>

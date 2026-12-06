@@ -47,7 +47,9 @@ object RemoteCacheFailureTest extends verify.BasicTestSuite:
     assert(classify(new RuntimeException("not found")) == CacheFailure.Answered)
 
   test("A refusal from a redirect target fails one restore and leaves the cache enabled"):
-    assert(classify(HttpActionCacheStore.RedirectTargetError(403)) == CacheFailure.Answered)
+    assert(
+      classify(HttpActionCacheStore.RedirectTargetError("returned 403")) == CacheFailure.Answered
+    )
 
   test("A withheld permission outranks an outage among refused uploads"):
     assert(worstHttpStatus(Seq(500, 403)) == 403)
