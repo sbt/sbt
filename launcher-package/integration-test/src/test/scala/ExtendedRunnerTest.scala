@@ -262,7 +262,7 @@ object ExtendedRunnerTest extends BasicTestSuite:
             .!(ProcessLogger(append, append))
           val diagnostics = output.toString
           assert(exitCode == 1, diagnostics)
-          assert(diagnostics.contains("RuntimeException: boom"), diagnostics)
+          assert(diagnostics.contains("run last boom"), diagnostics)
         } finally {
           sbtProcessInDir(tmp)("--client", "shutdown").!
           ()
