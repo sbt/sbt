@@ -14,11 +14,10 @@ import scala.util.control.NonFatal
  * for another digest function (bazel-remote accepts SHA-256 only), and `redirectBlobs` for a
  * server that answers a blob download with a 302 to the Location it gives for the path.
  */
-// scruff: ignore(no_default_param)
 class FakeBazelRemote(
-    algorithm: String = "SHA-256",
-    readOnly: Boolean = false,
-    redirectBlobs: String => Option[String] = _ => None,
+    algorithm: String = "SHA-256", // scruff: ignore(no_default_param)
+    readOnly: Boolean = false, // scruff: ignore(no_default_param)
+    redirectBlobs: String => Option[String] = _ => None, // scruff: ignore(no_default_param)
 ) extends AutoCloseable:
   val ac: ConcurrentHashMap[String, Array[Byte]] = ConcurrentHashMap()
   val cas: ConcurrentHashMap[String, Array[Byte]] = ConcurrentHashMap()
