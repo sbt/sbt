@@ -10,8 +10,9 @@ package sbt
 package internal
 
 import java.io.File
-import java.net.URL
+import java.net.{ URL, URLClassLoader }
 import java.nio.file.Path
+import java.util.zip.ZipFile
 import sbt.ClassLoaderLayeringStrategy.*
 import sbt.Keys.*
 import sbt.internal.classpath.ClassLoaderCache
@@ -28,14 +29,54 @@ import sbt.util.Logger
 import xsbti.ArtifactInfo
 import xsbti.HashedVirtualFileRef
 
+import scala.collection.concurrent.TrieMap
+import scala.util.{ Try, Using }
+
 private[sbt] object ClassLoaders:
 
   extension (files: Seq[File]) def urls: Array[URL] = files.toArray.map(_.toURI.toURL)
   private val interfaceLoader = classOf[sbt.testing.Framework].getClassLoader
+  private val definesFramework = TrieMap.empty[(File, Long, Seq[String]), Boolean]
+  private val frameworkLoaders = TrieMap.empty[Seq[(File, Long)], ClassLoader]
+
+  private def definesAny(jar: File, classFiles: Seq[String]): Boolean =
+    definesFramework.getOrElseUpdate(
+      (jar, IO.getModifiedTimeOrZero(jar), classFiles),
+      Try(Using.resource(ZipFile(jar))(z => classFiles.exists(z.getEntry(_) != null)))
+        .getOrElse(false)
+    )
+
   /*
    * Get the class loader for a test task. The configuration could be Test.
    */
-  private[sbt] def testTask: Def.Initialize[Task[ClassLoader]] = Def.task {
+  private[sbt] def testTask: Def.Initialize[Task[ClassLoader]] = Def.taskIf {
+    if fork.value then forkedTestTask.value else inProcessTestTask.value
+  }
+
+  /*
+   * With fork, the sbt JVM only instantiates the test frameworks and their runners. Projects whose
+   * frameworks come from the same managed jars load them from one parent loader, built from the
+   * managed classpath of the first such project and kept for as long as sbt runs.
+   */
+  private def forkedTestTask: Def.Initialize[Task[ClassLoader]] = Def.task {
+    val classFiles =
+      testFrameworks.value.flatMap(_.implClassNames).map(_.replace('.', '/') + ".class")
+    val converter = fileConverter.value
+    val jars = data(managedClasspath.value).map(converter.toPath(_).toFile)
+    val cp = data(fullClasspath.value).map(converter.toPath(_).toFile)
+    val scalaLibrary = scalaInstance.value.libraryJars.toSeq
+    val frameworkJars = jars.filter(definesAny(_, classFiles)).sortBy(_.getPath)
+    val parent =
+      if frameworkJars.isEmpty then interfaceLoader
+      else
+        frameworkLoaders.getOrElseUpdate(
+          frameworkJars.map(f => f -> IO.getModifiedTimeOrZero(f)),
+          URLClassLoader((scalaLibrary ++ jars).distinct.urls, interfaceLoader)
+        )
+    URLClassLoader((scalaLibrary ++ cp).distinct.urls, parent)
+  }
+
+  private def inProcessTestTask: Def.Initialize[Task[ClassLoader]] = Def.task {
     val si = scalaInstance.value
     val useScalaLibraryLayer = autoScalaLibrary.value
     val converter = fileConverter.value
