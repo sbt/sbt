@@ -104,7 +104,7 @@ jobs:
           gh actions-lock --verify
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: eed3si9n/scruff@v0.4.3
+      - uses: eed3si9n/scruff@v0.4.4
         with:
           format: false
           lint: true
@@ -124,7 +124,7 @@ jobs:
             sudo -E bash scripts/distrust-emudhra.sh "$JAVA_HOME"
           fi
       - name: Setup sbt
-        uses: sbt/setup-sbt@v1.5.15
+        uses: sbt/setup-sbt@v1.5.16
         with:
           disk-cache: false
       - name: Set up Python 3.12

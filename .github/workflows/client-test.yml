@@ -47,7 +47,7 @@ jobs:
         else
           sudo -E bash scripts/distrust-emudhra.sh "$JAVA_HOME"
         fi
-    - uses: sbt/setup-sbt@v1.5.15
+    - uses: sbt/setup-sbt@v1.5.16
       with:
         disk-cache: false
     - name: Set up Python 3.12

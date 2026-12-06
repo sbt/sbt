@@ -43,6 +43,27 @@ object ResolverExtraTest extends Properties:
         Result.assert(Resolver.expandMavenSettings("${env.SOME_PATH}", env) == path)
       }
     ),
+    example(
+      "Resolver.googleMavenCentral should point to Google's mirror of Maven Central",
+      Resolver.googleMavenCentral ==== MavenRepository(
+        "google-maven-central",
+        "https://maven-central.storage-download.googleapis.com/maven2/"
+      )
+    ),
+    example(
+      "Resolver.googleMavenCentralEu should point to Google's mirror of Maven Central in the EU",
+      Resolver.googleMavenCentralEu ==== MavenRepository(
+        "google-maven-central-eu",
+        "https://maven-central-eu.storage-download.googleapis.com/maven2/"
+      )
+    ),
+    example(
+      "Resolver.googleMavenCentralAsia should point to Google's mirror of Maven Central in Asia",
+      Resolver.googleMavenCentralAsia ==== MavenRepository(
+        "google-maven-central-asia",
+        "https://maven-central-asia.storage-download.googleapis.com/maven2/"
+      )
+    ),
     property("combineDefaultResolvers preserves the input resolvers", propPreserve)
   )
 

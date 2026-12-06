@@ -29,7 +29,9 @@ import sbt.librarymanagement.{
   ConfigurationReport,
   CrossVersion,
   DependencyResolution,
+  MavenRepository,
   ModuleID,
+  Resolver,
   ScalaArtifacts,
   SemanticSelector,
   VersionNumber
@@ -55,6 +57,21 @@ object Compiler:
           Seq(to, to.substring(0, i) + name.drop(4))
         else Seq(to)
       case _ => Nil
+
+  /**
+   * The `resolvers` that `existing` doesn't cover, so that `existing` keeps its order.
+   * Another name at the same root only covers sbt's defaults, as credentials may go by name.
+   */
+  private[sbt] def missingResolvers(
+      resolvers: Seq[Resolver],
+      existing: Seq[Resolver]
+  ): Seq[Resolver] =
+    val sbtDefaults = Seq[Resolver](Resolver.DefaultMavenRepository, Classpaths.sbtMavenSnapshots)
+    def covers(e: Resolver, r: Resolver): Boolean = (e, r) match
+      case (x: MavenRepository, y: MavenRepository) if sbtDefaults.contains(y) =>
+        x.root.stripSuffix("/") == y.root.stripSuffix("/")
+      case _ => e == r
+    resolvers.filterNot(r => existing.exists(covers(_, r)))
 
   def scalaInstanceTask(
       configKey: TaskKey[ScalaInstanceConfig]

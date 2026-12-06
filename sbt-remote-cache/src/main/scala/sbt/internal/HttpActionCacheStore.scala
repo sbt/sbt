@@ -33,6 +33,7 @@ object HttpActionCacheStore:
       remoteHeaders: List[String],
       disk: DiskActionCacheStore,
       requestTimeout: FiniteDuration,
+      userAgent: String,
   ): HttpActionCacheStore =
     val config = Config()
       .withHttpVersionPolicy(HttpVersionPolicy.Http1_1)
@@ -43,7 +44,7 @@ object HttpActionCacheStore:
     new HttpActionCacheStore(
       ApacheHttpClient(config),
       baseUrl(uri),
-      requestHeaders(uri, remoteHeaders),
+      withUserAgent(requestHeaders(uri, remoteHeaders), userAgent),
       disk,
       requestTimeout,
     )
@@ -83,6 +84,14 @@ object HttpActionCacheStore:
           Base64.getEncoder().encodeToString(userInfo.getBytes(StandardCharsets.UTF_8))
         ("Authorization" -> s"Basic $encoded") :: explicit
       case _ => explicit
+
+  /** Explicit headers win over the sbt User-Agent. */
+  private[internal] def withUserAgent(
+      headers: List[(String, String)],
+      userAgent: String
+  ): List[(String, String)] =
+    if headers.exists(_._1.equalsIgnoreCase("user-agent")) then headers
+    else headers :+ ("User-Agent" -> userAgent)
 
   /**
    * A failed download from the host a blob was redirected to. It fails only that restore, so it

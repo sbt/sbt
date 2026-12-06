@@ -11,6 +11,7 @@ package internal
 
 import Def.*
 import Keys.{ sbtVersion, state, terminal }
+import sbt.internal.librarymanagement.UserAgent
 import sbt.internal.util.Terminal.hasConsole
 
 import java.io.{ File, FileInputStream, FileOutputStream, InputStream, IOException }
@@ -31,9 +32,10 @@ private[sbt] object InstallSbtn:
     val term = terminal.value
     term.setMode(canonical = false, echo = false)
     val baseDirectory = BuildPaths.getGlobalBase(state.value).toPath
+    val userAgent = UserAgent.default(sbtVersion.value)
     val tmp = Files.createTempFile(s"sbt-$version", "zip")
     val sbtn = if Properties.isWin then "sbtn.exe" else "sbtn"
-    try extractSbtn(term, version, tmp, baseDirectory.resolve("bin").resolve(sbtn))
+    try extractSbtn(term, version, tmp, baseDirectory.resolve("bin").resolve(sbtn), userAgent)
     finally
       Files.deleteIfExists(tmp)
       ()
@@ -43,7 +45,7 @@ private[sbt] object InstallSbtn:
       case s      =>
         val completion = shellCompletions(s)
         val completionLocation = baseDirectory.resolve("completions").resolve(completion)
-        downloadCompletion(completion, version, completionLocation)
+        downloadCompletion(completion, version, completionLocation, userAgent)
         s match
           case "bash"       => setupBash(baseDirectory, term)
           case "fish"       => setupFish(baseDirectory, term)
@@ -56,8 +58,14 @@ private[sbt] object InstallSbtn:
     ()
   }
 
-  private[sbt] def extractSbtn(term: Terminal, version: String, sbtZip: Path, sbtn: Path): Unit =
-    downloadRelease(term, version, sbtZip)
+  private[sbt] def extractSbtn(
+      term: Terminal,
+      version: String,
+      sbtZip: Path,
+      sbtn: Path,
+      userAgent: String
+  ): Unit =
+    downloadRelease(term, version, sbtZip, userAgent)
     IO.createDirectory(sbtn.getParent().toFile())
     val bin =
       if Properties.isWin then "pc-win32.exe"
@@ -92,11 +100,19 @@ private[sbt] object InstallSbtn:
       zipInputStream.close()
     ()
   end extractSbtn
-  private def downloadRelease(term: Terminal, version: String, location: Path): Unit =
+  private def downloadRelease(
+      term: Terminal,
+      version: String,
+      location: Path,
+      userAgent: String
+  ): Unit =
     val zip = s"https://github.com/sbt/sbt/releases/download/v$version/sbt-$version.zip"
-    val url = new URI(zip).toURL
     term.printStream.println(s"downloading $zip to $location")
-    transfer(url.openStream(), location)
+    transfer(openStream(zip, userAgent), location)
+  private[sbt] def openStream(url: String, userAgent: String): InputStream =
+    val connection = new URI(url).toURL.openConnection()
+    connection.setRequestProperty("User-Agent", userAgent)
+    connection.getInputStream
   private def transfer(inputStream: InputStream, path: Path): Unit =
     try
       val os = new FileOutputStream(path.toFile)
@@ -121,10 +137,15 @@ private[sbt] object InstallSbtn:
       case 51 => "powershell"
       case 52 => "zsh"
       case _  => "none"
-  private def downloadCompletion(completion: String, version: String, target: Path): Unit =
+  private def downloadCompletion(
+      completion: String,
+      version: String,
+      target: Path,
+      userAgent: String
+  ): Unit =
     IO.createDirectory(target.getParent().toFile())
     val comp = s"https://raw.githubusercontent.com/sbt/sbt/v$version/client/completions/$completion"
-    transfer(new URI(comp).toURL.openStream, target)
+    transfer(openStream(comp, userAgent), target)
   private def setupShell(
       shell: String,
       baseDirectory: Path,

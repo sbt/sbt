@@ -62,6 +62,7 @@ object GrpcActionCacheStore:
       clientPrivateKey: Option[Path],
       remoteHeaders: List[String],
       requestTimeout: FiniteDuration,
+      userAgent: String,
       store: WeakReference[GrpcActionCacheStore],
   )
 
@@ -75,6 +76,7 @@ object GrpcActionCacheStore:
       remoteHeaders: List[String],
       disk: DiskActionCacheStore,
       requestTimeout: FiniteDuration,
+      userAgent: String,
   ): GrpcActionCacheStore =
     def mkStore(): GrpcActionCacheStore =
       val store = build(
@@ -85,6 +87,7 @@ object GrpcActionCacheStore:
         remoteHeaders,
         disk,
         requestTimeout,
+        userAgent,
       )
       instances.put(
         uri,
@@ -94,6 +97,7 @@ object GrpcActionCacheStore:
           clientPrivateKey,
           remoteHeaders,
           requestTimeout,
+          userAgent,
           WeakReference(store)
         )
       )
@@ -103,7 +107,7 @@ object GrpcActionCacheStore:
       case Some(v)
           if v.rootCerts == rootCerts && v.clientCertChain == clientCertChain
             && v.clientPrivateKey == clientPrivateKey && v.remoteHeaders == remoteHeaders
-            && v.requestTimeout == requestTimeout =>
+            && v.requestTimeout == requestTimeout && v.userAgent == userAgent =>
         v.store.get match
           case Some(existing) => existing
           case None           => mkStore()
@@ -118,6 +122,7 @@ object GrpcActionCacheStore:
       remoteHeaders: List[String],
       disk: DiskActionCacheStore,
       requestTimeout: FiniteDuration,
+      userAgent: String,
   ): GrpcActionCacheStore =
     val b: ManagedChannelBuilder[?] = uri.getScheme() match
       case "grpc" =>
@@ -145,7 +150,7 @@ object GrpcActionCacheStore:
           tlsBuilder.build(),
         )
       case scheme => sys.error(s"unsupported $uri")
-    val channel = b.build()
+    val channel = b.userAgent(userAgent).build()
     val instanceName = Option(uri.getPath()) match
       case Some(x) if x.startsWith("/") => x.drop(1)
       case Some(x)                      => x
