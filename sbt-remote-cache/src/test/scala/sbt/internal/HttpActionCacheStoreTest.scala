@@ -217,17 +217,40 @@ object HttpActionCacheStoreTest extends verify.BasicTestSuite:
         Using.resource(newStore(remote.uri, headers)): store =>
           assert(store.syncBlobs(Seq[HashedVirtualFileRef](blob), out).size == 1)
         assert(remote.recorded.map(_.path).exists(_.startsWith("/moved/cas/")))
-        assert(remote.recorded.forall(_.headers.get("authorization") == Some("Bearer token")))
+        assert(remote.recorded.forall: r =>
+          r.headers.get("authorization") == Some("Bearer token") &&
+            r.headers.get("x-api-key") == Some("secret"))
       assert(storage.recorded.nonEmpty)
       assert(storage.recorded.forall: r =>
         !r.headers.contains("authorization") && !r.headers.contains("x-api-key"))
 
-  private val failed = (m: String) => m.startsWith("Redirect target failed: ")
   List[(String, Option[String], (URI, String) => String, String => Boolean)](
     ("is missing from", None, (u, p) => s"$u$p", _ == "Redirect target returned 404"),
     ("gets an error status from", None, (u, _) => s"$u/x", _ == "Redirect target returned 400"),
-    ("does not match its digest at", Some("tampered"), (u, p) => s"$u$p", failed),
-    ("is unreachable at", None, (_, p) => s"http://127.0.0.1:1$p", failed),
+    (
+      "does not match its digest at",
+      Some("tampered"),
+      (u, p) => s"$u$p",
+      _ == "Redirect target failed: IOException"
+    ),
+    (
+      "is unreachable at",
+      None,
+      (_, p) => s"http://127.0.0.1:1$p",
+      _.startsWith("Redirect target failed: ")
+    ),
+    (
+      "keeps being redirected by",
+      None,
+      (_, p) => p,
+      _ == "Redirect target redirected more than 5 times"
+    ),
+    (
+      "has an unusable location at",
+      None,
+      (_, _) => "http://127.0.0.1/a b",
+      _ == "Redirect target failed: IllegalArgumentException"
+    ),
   ).foreach: (problem, stored, location, expected) =>
     test(s"syncBlobs fails one restore when the blob $problem the host it was redirected to"):
       withRemote(): (storage, storageUri, out) =>
@@ -242,6 +265,7 @@ object HttpActionCacheStoreTest extends verify.BasicTestSuite:
               case Failure(e: HttpActionCacheStore.RedirectTargetError) =>
                 assert(expected(e.getMessage), e.getMessage)
               case other => assert(false, other.toString)
+          assert(!Files.exists(out.resolve("blob.txt")))
 
   test("headers and the instance name are sent with every request"):
     withRemote(): (remote, uri, out) =>

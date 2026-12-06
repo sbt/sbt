@@ -233,7 +233,8 @@ class HttpActionCacheStore private (
 
   /**
    * Every redirect is followed here, so the headers go only to the cache's own host and other hosts
-   * get just the User-Agent. A target's failure fails only this restore, and leaves out the URL.
+   * get just the User-Agent. A failure at a target fails only this restore, and its error message
+   * leaves out the URL.
    */
   private def downloadBlob(digest: Digest): Future[Option[Path]] =
     val req = casRequest(digest).withFollowRedirects(false)
@@ -258,7 +259,8 @@ class HttpActionCacheStore private (
         case Right(None)                => Future.failed(RedirectTargetError("returned 404"))
         case Left(next) if hopsLeft > 1 =>
           followRedirect(target, next.location, digest, hopsLeft - 1)
-        case Left(next) => Future.failed(RedirectTargetError(s"returned ${next.status}"))
+        case Left(_) =>
+          Future.failed(RedirectTargetError(s"redirected more than $maxRedirects times"))
 
   private def redirectRequest(target: URI): Request =
     val cache = URI(baseUrl)
