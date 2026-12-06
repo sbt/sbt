@@ -260,7 +260,8 @@ object ExtendedRunnerTest extends BasicTestSuite:
         try {
           val exitCode = sbtProcessInDir(tmp)("--client", "--no-colors", "boom")
             .!(ProcessLogger(append, append))
-          val diagnostics = output.toString
+          // the server colors parts of its messages even with --no-colors
+          val diagnostics = output.toString.replaceAll("\u001b\\[[0-9;]*[A-Za-z]", "")
           assert(exitCode == 1, diagnostics)
           assert(diagnostics.contains("run last boom"), diagnostics)
         } finally {
