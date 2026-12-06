@@ -231,4 +231,45 @@ object ExtendedRunnerTest extends BasicTestSuite:
     }
     ()
   }
+
+  // Test for issue #10146: sbt.bat exits 0 when a task fails in native client mode
+  // https://github.com/sbt/sbt/issues/10146
+  test("sbt.bat --client exits 1 when a task fails") {
+    if (!isWindows) {
+      // This test is Windows-specific, skip on other platforms
+      ()
+    } else {
+      IO.withTemporaryDirectory { tmp =>
+        val projectDir = new File(tmp, "project")
+        IO.createDirectory(projectDir)
+        IO.write(new File(projectDir, "build.properties"), "sbt.version=1.12.1\n")
+
+        IO.write(
+          new File(tmp, "build.sbt"),
+          """lazy val boom = taskKey[Unit]("fails on purpose")
+            |boom := sys.error("boom")
+            |""".stripMargin
+        )
+
+        val output = new StringBuffer
+        def append(line: String): Unit = {
+          output.append(line).append(System.lineSeparator())
+          ()
+        }
+
+        try {
+          val exitCode = sbtProcessInDir(tmp)("--client", "--no-colors", "boom")
+            .!(ProcessLogger(append, append))
+          // the server colors parts of its messages even with --no-colors
+          val diagnostics = output.toString.replaceAll("\u001b\\[[0-9;]*[A-Za-z]", "")
+          assert(exitCode == 1, diagnostics)
+          assert(diagnostics.contains("run last boom"), diagnostics)
+        } finally {
+          sbtProcessInDir(tmp)("--client", "shutdown").!
+          ()
+        }
+      }
+    }
+    ()
+  }
 end ExtendedRunnerTest
