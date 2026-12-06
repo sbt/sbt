@@ -783,7 +783,7 @@ rem Microsoft Visual C++ 2010 SP1 Redistributable Package (x64) is required
 rem https://www.microsoft.com/en-us/download/details.aspx?id=13523
 "!_SBTNCMD!" %SBT_ARGS%
 
-goto :eof
+exit /B %ERRORLEVEL%
 
 rem for expression tries to interpret files, so simply loop over %* instead
 rem fixes dealing with quotes after = args: -Dscala.ext.dirs="C:\Users\First Last\.sbt\0.13\java9-rt-ext-adoptopenjdk_11_0_3"
