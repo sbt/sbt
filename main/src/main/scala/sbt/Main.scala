@@ -164,7 +164,12 @@ private[sbt] object xMain {
       case e: ServerAlreadyBootingException =>
         if (SysProp.forceServerStart) (None, None)
         else {
-          printThrowable(e)
+          println("sbt could not create the boot server socket:")
+          e.printStackTrace()
+          println(
+            "If no other sbt process is using this build, you can retry a standalone batch invocation " +
+              "with -Dsbt.server.forcestart=true to continue if the boot socket cannot be created."
+          )
           (None, Some(Exit(2)))
         }
       case _: UnsatisfiedLinkError => (None, None)
