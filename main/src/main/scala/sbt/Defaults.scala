@@ -3482,7 +3482,9 @@ object Classpaths:
         bootResolvers.value match
           case Some(repos) if overrideBuildResolvers.value => proj +: repos
           case _                                           =>
-            val base = if sbtPlugin.value then sbtResolvers.value ++ rs ++ pr else rs ++ pr
+            val base =
+              if sbtPlugin.value then Compiler.missingResolvers(sbtResolvers.value, rs) ++ rs ++ pr
+              else rs ++ pr
             (proj +: base).distinct
       }).value),
     csrSameVersions ++= {
