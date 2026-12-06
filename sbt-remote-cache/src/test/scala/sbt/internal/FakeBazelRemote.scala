@@ -10,16 +10,15 @@ import scala.jdk.CollectionConverters.*
 import scala.util.control.NonFatal
 
 /**
- * An in-process stand-in for the HTTP/1.1 REST API of bazel-remote, reproducing the
- * behavior observed with bazel-remote 2.6.2. bazel-remote itself accepts SHA-256 only;
- * `algorithm` stands in for a server configured with another digest function, and
- * `redirectBlobsTo` for a server that redirects blob downloads, except those under its path.
+ * An in-process stand-in for the bazel-remote 2.6.2 HTTP/1.1 REST API. `algorithm` stands in
+ * for another digest function (bazel-remote accepts SHA-256 only), and `redirectBlobs` for a
+ * server that answers a blob download with a 302 to the Location it gives for the path.
  */
 // scruff: ignore(no_default_param)
 class FakeBazelRemote(
     algorithm: String = "SHA-256",
     readOnly: Boolean = false,
-    redirectBlobsTo: Option[URI] = None,
+    redirectBlobs: String => Option[String] = _ => None,
 ) extends AutoCloseable:
   val ac: ConcurrentHashMap[String, Array[Byte]] = ConcurrentHashMap()
   val cas: ConcurrentHashMap[String, Array[Byte]] = ConcurrentHashMap()
@@ -59,11 +58,8 @@ class FakeBazelRemote(
             case "PUT"                                          =>
               store.put(key, body)
               respond(exchange, 200)
-            case "GET"
-                if kind == "cas" &&
-                  redirectBlobsTo
-                    .exists(to => to.getPath.isEmpty || !path.startsWith(to.getPath)) =>
-              exchange.getResponseHeaders().set("Location", s"${redirectBlobsTo.get}$path")
+            case "GET" if kind == "cas" && redirectBlobs(path).nonEmpty =>
+              exchange.getResponseHeaders().set("Location", redirectBlobs(path).get)
               respond(exchange, 302)
             case "GET" | "HEAD" =>
               Option(store.get(key)) match

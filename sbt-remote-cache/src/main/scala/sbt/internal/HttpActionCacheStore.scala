@@ -22,7 +22,7 @@ import sbt.util.{
 }
 import scala.concurrent.{ Await, ExecutionContext, Future }
 import scala.concurrent.duration.*
-import scala.util.{ Failure, Success, Using }
+import scala.util.{ Failure, Using }
 import scala.util.control.NonFatal
 import xsbti.{ HashedVirtualFileRef, PathBasedFile, VirtualFile }
 
@@ -104,6 +104,7 @@ object HttpActionCacheStore:
   private final case class Redirect(status: Int, location: String)
 
   private val redirectStatuses = Set(301, 302, 303, 307, 308)
+  private val maxRedirects = 5
 
   /** Completes with a redirect on the left, or on the right the file, or None for a 404. */
   private class DownloadHandler(target: Path)
@@ -157,7 +158,7 @@ class HttpActionCacheStore private (
     requestTimeout: FiniteDuration,
 ) extends AbstractActionCacheStore
     with AutoCloseable:
-  import HttpActionCacheStore.{ DownloadHandler, Redirect, RedirectTargetError }
+  import HttpActionCacheStore.{ DownloadHandler, Redirect, RedirectTargetError, maxRedirects }
 
   private val awaitTimeout = requestTimeout + 2.seconds
   private given ExecutionContext = ExecutionContext.parasitic
@@ -231,29 +232,43 @@ class HttpActionCacheStore private (
       else None
 
   /**
-   * Redirects are followed here so that the headers reach only the cache's own host. Any failure
-   * at the target fails just this restore, with a message that leaves out the URL.
+   * Every redirect is followed here, so the headers go only to the cache's own host and other hosts
+   * get just the User-Agent. A target's failure fails only this restore, and leaves out the URL.
    */
   private def downloadBlob(digest: Digest): Future[Option[Path]] =
     val req = casRequest(digest).withFollowRedirects(false)
     download(req, digest).flatMap:
       case Right(found)   => Future.successful(found)
       case Left(redirect) =>
-        Future(redirectRequest(URI(req.url), redirect.location))
-          .flatMap(download(_, digest))
-          .transform:
-            case Success(Right(found)) if found.nonEmpty => Success(found)
-            case Success(Right(_))    => Failure(RedirectTargetError("returned 404"))
-            case Success(Left(again)) => Failure(RedirectTargetError(s"returned ${again.status}"))
-            case Failure(e: StatusError) => Failure(RedirectTargetError(s"returned ${e.status}"))
-            case Failure(e) => Failure(RedirectTargetError(s"failed: ${e.getClass.getSimpleName}"))
+        followRedirect(URI(req.url), redirect.location, digest, maxRedirects).transform:
+          case Failure(e: RedirectTargetError) => Failure(e)
+          case Failure(e: StatusError) => Failure(RedirectTargetError(s"returned ${e.status}"))
+          case Failure(e) => Failure(RedirectTargetError(s"failed: ${e.getClass.getSimpleName}"))
+          case found      => found
 
-  private def redirectRequest(origin: URI, location: String): Request =
-    val target = origin.resolve(location)
-    val sameHost = target.getScheme == origin.getScheme &&
-      origin.getHost.equalsIgnoreCase(target.getHost) && target.getPort == origin.getPort
+  private def followRedirect(
+      from: URI,
+      location: String,
+      digest: Digest,
+      hopsLeft: Int
+  ): Future[Option[Path]] =
+    Future(from.resolve(location)).flatMap: target =>
+      download(redirectRequest(target), digest).flatMap:
+        case Right(Some(path))          => Future.successful(Some(path))
+        case Right(None)                => Future.failed(RedirectTargetError("returned 404"))
+        case Left(next) if hopsLeft > 1 =>
+          followRedirect(target, next.location, digest, hopsLeft - 1)
+        case Left(next) => Future.failed(RedirectTargetError(s"returned ${next.status}"))
+
+  private def redirectRequest(target: URI): Request =
+    val cache = URI(baseUrl)
+    val sameHost = target.getScheme == cache.getScheme &&
+      cache.getHost.equalsIgnoreCase(target.getHost) && portOf(target) == portOf(cache)
     val kept = headers.filter((name, _) => sameHost || name.equalsIgnoreCase("user-agent"))
-    Gigahorse.url(target.toString).addHeaders(kept*)
+    Gigahorse.url(target.toString).addHeaders(kept*).withFollowRedirects(false)
+
+  private def portOf(uri: URI): Int =
+    if uri.getPort != -1 then uri.getPort else if uri.getScheme == "https" then 443 else 80
 
   private def download(req: Request, digest: Digest): Future[Either[Redirect, Option[Path]]] =
     val tempFile = disk.casBase.resolve(s"${UUID.randomUUID()}.part")
