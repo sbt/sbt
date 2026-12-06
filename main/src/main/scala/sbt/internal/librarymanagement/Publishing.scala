@@ -51,15 +51,21 @@ see https://www.scala-sbt.org/1.x/docs/Using-Sonatype.html for details.""")
       val uploadRequestTimeout = extracted.get(Keys.sonaUploadRequestTimeout)
       val (s1, bundle) = extracted.runTask(Keys.sonaBundle, s0)
       val (s2, creds) = extracted.runTask(Keys.credentials, s1)
-      val client = fromCreds(creds, uploadRequestTimeout)
+      val userAgent = UserAgent.default(s0.configuration.provider.id.version)
+      val client = fromCreds(creds, uploadRequestTimeout, userAgent)
       try
         client.uploadBundle(bundle.toPath(), deploymentName, publishingType, log)
         s2
       finally client.close()
+  end sonatypeReleaseAction
 
-  private def fromCreds(creds: Seq[Credentials], uploadRequestTimeout: FiniteDuration): Sona =
+  private def fromCreds(
+      creds: Seq[Credentials],
+      uploadRequestTimeout: FiniteDuration,
+      userAgent: String
+  ): Sona =
     val cred = CredentialUtils
       .forHost(creds, Sona.host)
       .getOrElse(throw new MessageOnlyException(s"no credentials are found for ${Sona.host}"))
-    Sona.oauthClient(cred.userName, cred.passwd, uploadRequestTimeout)
+    Sona.oauthClient(cred.userName, cred.passwd, uploadRequestTimeout, userAgent)
 end Publishing

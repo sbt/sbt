@@ -25,6 +25,7 @@ import lmcoursier.syntax.*
 import lmcoursier.credentials.Credentials
 import Keys.*
 import sbt.librarymanagement.Credentials as IvyCredentials
+import sbt.internal.librarymanagement.UserAgent
 import sbt.internal.util.Util
 import sbt.librarymanagement.*
 import sbt.util.Logger
@@ -36,14 +37,9 @@ object LMCoursier:
     new ConcurrentHashMap
 
   def defaultUserAgent(sbtVer: String): String =
-    sys.props.get("sbt.http.agent").getOrElse {
-      val cs = CoursierDependencyResolution.coursierUserAgent
-      val sbtMajorMinor = CrossVersion
-        .partialVersion(sbtVer)
-        .map((major, minor) => s"$major.$minor")
-        .getOrElse(sbtVer)
-      s"$cs sbt/$sbtMajorMinor (+https://www.scala-sbt.org/)".trim
-    }
+    sys.props
+      .get(UserAgent.property)
+      .getOrElse(s"${CoursierDependencyResolution.coursierUserAgent} ${UserAgent.sbt(sbtVer)}".trim)
 
   def defaultCacheLocation: File =
     def absoluteFile(path: String): File = new File(path).getAbsoluteFile()

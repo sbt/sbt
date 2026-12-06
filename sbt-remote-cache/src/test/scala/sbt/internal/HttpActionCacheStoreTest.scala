@@ -18,6 +18,7 @@ import xsbti.{ HashedVirtualFileRef, VirtualFile }
 object HttpActionCacheStoreTest extends verify.BasicTestSuite:
   private val converter = PlainVirtualFileConverter.converter
   private val actionDigest = Digest.sha256Hash("action".getBytes(StandardCharsets.UTF_8))
+  private val userAgent = "sbt/2.1 (+https://www.scala-sbt.org/)"
 
   test("put, get, and sync round trip from a machine with an empty disk cache"):
     withRemote(): (remote, uri, out) =>
@@ -171,7 +172,7 @@ object HttpActionCacheStoreTest extends verify.BasicTestSuite:
       val blob = StringVirtualFile1(out.resolve("blob.txt").toString, "content")
       val base = Files.createTempDirectory("http-action-cache-test")
       val disk = DiskActionCacheStore(base, converter)
-      Using.resource(HttpActionCacheStore(uri, Nil, disk, 30.seconds)): store =>
+      Using.resource(HttpActionCacheStore(uri, Nil, disk, 30.seconds, userAgent)): store =>
         assert(store.putBlobs(Seq(blob)).size == 1)
         assert(Files.isDirectory(disk.casBase))
         IO.delete(base.toFile)
@@ -209,6 +210,18 @@ object HttpActionCacheStoreTest extends verify.BasicTestSuite:
       assert(
         remote.recorded.map(_.headers.get("authorization")) == List(Some("Basic dXNlcjpwdw=="))
       )
+
+  test("requests send the sbt User-Agent"):
+    withRemote(): (remote, uri, _) =>
+      Using.resource(newStore(uri)): store =>
+        assert(store.get(GetActionResultRequest(actionDigest)).isLeft)
+      val userAgents = remote.recorded.map(_.headers.get("user-agent"))
+      assert(userAgents.nonEmpty)
+      assert(userAgents.forall(_.contains(userAgent)))
+
+  test("an explicit User-Agent header wins over the sbt one"):
+    val headers = HttpActionCacheStore.withUserAgent(List("user-agent" -> "mine/1.0"), userAgent)
+    assert(headers == List("user-agent" -> "mine/1.0"))
 
   test("an explicit authorization header wins over credentials in the URI"):
     val uri = URI("https://user:pw@example.com")
@@ -260,5 +273,5 @@ object HttpActionCacheStoreTest extends verify.BasicTestSuite:
   private def newStore(uri: URI, headers: List[String] = Nil): HttpActionCacheStore =
     val base = Files.createTempDirectory("http-action-cache-test")
     val disk = DiskActionCacheStore(base, converter)
-    HttpActionCacheStore(uri, headers, disk, 30.seconds)
+    HttpActionCacheStore(uri, headers, disk, 30.seconds, userAgent)
 end HttpActionCacheStoreTest

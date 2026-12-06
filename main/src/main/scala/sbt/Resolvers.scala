@@ -9,17 +9,19 @@
 package sbt
 
 import sbt.internal.BuildLoader
+import sbt.internal.librarymanagement.UserAgent
 
 import sbt.io.{ Hash, IO }
 
 import java.io.File
-import java.net.URI
+import java.net.{ URI, URL }
 
 import BuildLoader.ResolveInfo
 import RichURI.fromURI
 import java.util.Locale
 
 import scala.sys.process.{ BasicIO, Process }
+import scala.util.Using
 import scala.util.control.NonFatal
 import sbt.internal.{ BuildDependencies, LoadedBuild, LoadedBuildUnit }
 import sbt.util.Logger
@@ -52,9 +54,15 @@ object Resolvers:
     val url = info.uri.toURL
     val to = uniqueSubdirectoryFor(info.uri, in = info.staging)
 
+    val userAgent = UserAgent.default(info.state.configuration.provider.id.version)
     Some { () =>
-      creates(to) { IO.unzipURL(url, to); () }
+      creates(to) { unzipURL(url, to, userAgent); () }
     }
+
+  private[sbt] def unzipURL(url: URL, to: File, userAgent: String): Set[File] =
+    val connection = url.openConnection()
+    connection.setRequestProperty("User-Agent", userAgent)
+    Using.resource(connection.getInputStream)(IO.unzipStream(_, to))
 
   val subversion: Resolver = (info: ResolveInfo) =>
     val uri = info.uri.withoutMarkerScheme
