@@ -215,6 +215,7 @@ object Defaults extends BuildCommon with DefExtra:
       closeClassLoaders :== SysProp.closeClassLoaders,
       allowZombieClassLoaders :== true,
       packageTimestamp :== Pkg.defaultTimestamp,
+      scriptedRepository := rootOutputDirectory.value.resolve("scripted-repo").toFile,
       rootPaths := {
         val app = appConfiguration.value
         val coursierCache = csrCacheDirectory.value.toPath
@@ -3335,6 +3336,10 @@ object Classpaths:
     }.value,
     publish := publishOrSkip(publishConfiguration, publish / skip).value,
     publishLocal := publishOrSkip(publishLocalConfiguration, publishLocal / skip).value,
+    scriptedPublishLocal / publishLocalConfiguration :=
+      Def.uncached(publishLocalConfiguration.value.withResolverName("scripted-local")),
+    scriptedPublishLocal :=
+      publishOrSkip(scriptedPublishLocal / publishLocalConfiguration, publishLocal / skip).value,
     publishM2 := publishOrSkip(publishM2Configuration, publishM2 / skip).value,
     credentials ++= Def.uncached {
       val alreadyContainsCentralCredentials: Boolean = credentials.value.exists {
@@ -3479,15 +3484,17 @@ object Classpaths:
         val pr =
           if includePluginResolvers.value then pluginResolvers
           else Vector.empty
+        val scriptedLocal = SysProp.scriptedRepository.toVector
+          .map(Resolver.file("scripted-local", _)(using Resolver.ivyStylePatterns))
         val localPublish = localIvyRepository.value.toVector
           .map(Resolver.file("local-publish", _)(using Resolver.ivyStylePatterns))
         bootResolvers.value match
-          case Some(repos) if overrideBuildResolvers.value => proj +: repos
+          case Some(repos) if overrideBuildResolvers.value => proj +: (scriptedLocal ++ repos)
           case _                                           =>
             val base =
               if sbtPlugin.value then Compiler.missingResolvers(sbtResolvers.value, rs) ++ rs ++ pr
               else rs ++ pr
-            (proj +: (localPublish ++ base)).distinct
+            (proj +: (scriptedLocal ++ localPublish ++ base)).distinct
       }).value),
     csrSameVersions ++= {
       partialVersion(scalaVersion.value) match
@@ -3750,9 +3757,11 @@ object Classpaths:
       val ivyHome = ivyPaths.value.ivyHome.map(new File(_)).getOrElse(LMSysProp.defaultIvyHome)
       val localRepo = localIvyRepository.value.getOrElse(ivyHome / "local")
       val localResolver = Resolver.file("local", localRepo)(using Resolver.ivyStylePatterns)
+      val scriptedResolver =
+        Resolver.file("scripted-local", scriptedRepository.value)(using Resolver.ivyStylePatterns)
       // publishLocal/publishM2/publish target these by name (see publishConfig's resolverName
       // default and publishM2Configuration below).
-      val knownResolvers = localResolver +: otherResolvers.value
+      val knownResolvers = localResolver +: scriptedResolver +: otherResolvers.value
       Publisher(
         GenericPublisher(
           dependencyResolution.value,

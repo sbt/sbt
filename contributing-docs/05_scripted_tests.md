@@ -102,10 +102,15 @@ Each test gets its own `sbt.global.base`. Scripted also sends `publishLocal` to
 resolvers include the isolated local repository as `local-publish`, except when
 `sbt.override.build.repos` is set.
 
-The coursier cache and `~/.ivy2/local` stay shared, so a test can still read the sbt or plugin
-under test. `mavenLocal` follows `maven.repo.local`, so a test cannot read the real `~/.m2`. A
+The coursier cache and `~/.ivy2/local` stay shared, so a test can still read the sbt under
+test. `mavenLocal` follows `maven.repo.local`, so a test cannot read the real `~/.m2`. A
 build that sets `ivyPaths` keeps publishing under that Ivy home. To publish to the real
 repository again, set the property in `scriptedLaunchOpts`.
+
+In an sbt plugin build, `scripted` publishes the plugin and the projects it depends on into
+`target/out/scripted-repo`, not `~/.ivy2/local`, and the tests resolve them from there
+(`-Dsbt.scripted.repository`). This needs `scriptedSbt` to be the running sbt version;
+otherwise the plugin goes to `~/.ivy2/local` as before.
 
 Custom assertion
 ----------------
