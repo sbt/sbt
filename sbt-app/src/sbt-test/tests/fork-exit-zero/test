@@ -1,0 +1,10 @@
+> testFull
+
+> set Test / javaOptions := Seq("-Dexit.mode=exit0")
+-> testFull
+
+> set Test / javaOptions := Seq("-Dexit.mode=halt0")
+-> testFull
+
+> set Test / javaOptions := Nil
+> testFull
