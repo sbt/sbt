@@ -101,7 +101,19 @@ private[sbt] final class CommandExchange:
         case _             => None
     }
     @tailrec def impl(gcDeadline: Option[Deadline], idleDeadline: Option[Deadline]): Exec =
-      state.foreach(s => prompt(ConsolePromptEvent(s)))
+      val ready = state.flatMap { s =>
+        val event = ConsolePromptEvent(s)
+        prompt(event, deferConsole = true).flatMap { console =>
+          val next =
+            try Option(commandQueue.poll(0L, TimeUnit.MILLISECONDS))
+            catch
+              case _: InterruptedException =>
+                Thread.currentThread().interrupt()
+                None
+          if next.isEmpty then console.prompt(event)
+          next
+        }
+      }
       def poll: Option[Exec] =
         val deadline = gcDeadline.toSeq ++ idleDeadline match
           case s @ Seq(_, _) => Some(s.min)
@@ -120,7 +132,7 @@ private[sbt] final class CommandExchange:
                 case x => x
             case _ => commandQueue.take)
         catch case _: InterruptedException => None
-      poll match
+      ready.orElse(poll) match
         case Some(exec) if exec.source.fold(true)(s => channels.exists(_.name == s.channelName)) =>
           exec.commandLine match
             case `TerminateAction`
@@ -522,14 +534,24 @@ private[sbt] final class CommandExchange:
     (System.currentTimeMillis - lastActivityTime.get) / 1000
 
   def prompt(event: ConsolePromptEvent): Unit =
+    Util.ignoreResult(prompt(event, deferConsole = false))
+
+  private def prompt(event: ConsolePromptEvent, deferConsole: Boolean): Option[ConsoleChannel] =
     currentExecRef.set(null)
     lastActivityTime.set(System.currentTimeMillis)
-    channels.foreach {
-      case c if ContinuousCommands.isInWatch(lastState.get, c) =>
-      case c                                                   =>
-        if c.isPaused then ()
-        else c.prompt(event)
-    }
+    def hasWaitingExec(c: ConsoleChannel): Boolean =
+      commandQueue.iterator().asScala.exists(_.source.exists(_.channelName == c.name))
+    var deferred = Option.empty[ConsoleChannel]
+    channels.foreach:
+      case c if ContinuousCommands.isInWatch(lastState.get, c) || c.isPaused =>
+      case c: ConsoleChannel if deferConsole && hasWaitingExec(c)            =>
+        deferred = Some(c)
+      case c => c.prompt(event)
+    deferred match
+      case Some(c) if !hasWaitingExec(c) =>
+        c.prompt(event)
+        None
+      case _ => deferred
   def unprompt(event: ConsoleUnpromptEvent): Unit = channels.foreach(_.unprompt(event))
 
   def logMessage(event: LogEvent): Unit =

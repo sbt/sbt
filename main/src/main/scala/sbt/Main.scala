@@ -1118,7 +1118,6 @@ object BuiltinCommands:
     StandardMain.exchange.blockUntilNextExec(interval, Some(state), state.globalLogging.full)
 
   def shell: Command = Command.command(Shell, Help.more(Shell, ShellDetailed)) { s0 =>
-    import sbt.internal.ConsolePromptEvent
     val exchange = StandardMain.exchange
     val welcomeState = displayWelcomeBanner(s0)
     val s1 = exchange.run(welcomeState)
@@ -1130,7 +1129,6 @@ object BuiltinCommands:
     if ITerminal.startedByRemoteClient && !exchange.hasServer then Exec(Shutdown, None) +: s1
     else
       if ITerminal.console.prompt == Prompt.Batch then ITerminal.console.setPrompt(Prompt.Pending)
-      exchange.prompt(ConsolePromptEvent(s0))
       val minGCInterval = Project
         .extract(s1)
         .getOpt(Keys.minForcegcInterval)
