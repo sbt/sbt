@@ -215,11 +215,19 @@ private class React(
       case NonFatal(_)            => ()
 
   override def notifyExit(p: Process): Unit =
+    // Reaching here means the worker died before responding to the test request
+    // (it always responds before a normal exit), so fail even on exit code 0 (#10173).
     if (p eq process) && !process.isAlive() && !promise.isCompleted then
       val exitCode = process.exitValue()
-      if exitCode != 0 then
-        promise.failure(new RuntimeException(s"Forked test process exited with code $exitCode"))
-      else promise.success(exitCode)
+      val unfinished = progressEvents.keys.toSeq.sorted
+      val detail =
+        if unfinished.isEmpty then ""
+        else unfinished.mkString(" (unfinished: ", ", ", ")")
+      promise.failure(
+        MessageOnlyException(
+          s"Forked test process exited with code $exitCode before the test run completed$detail"
+        )
+      )
 
   def processNotification(o: JsonObject): Unit =
     val method = o.getAsJsonPrimitive("method").getAsString()
