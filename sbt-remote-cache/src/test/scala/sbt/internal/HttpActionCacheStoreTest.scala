@@ -12,7 +12,7 @@ import sbt.internal.util.StringVirtualFile1
 import sbt.io.IO
 import sbt.util.{ Digest, DiskActionCacheStore, GetActionResultRequest, UpdateActionResultRequest }
 import scala.concurrent.duration.*
-import scala.util.Using
+import scala.util.{ Failure, Try, Using }
 import xsbti.{ HashedVirtualFileRef, VirtualFile }
 
 object HttpActionCacheStoreTest extends verify.BasicTestSuite:
@@ -188,6 +188,84 @@ object HttpActionCacheStoreTest extends verify.BasicTestSuite:
         intercept[IOException]:
           store.syncBlobs(Seq[HashedVirtualFileRef](blob), out)
         assert(!Files.exists(out.resolve("blob.txt")))
+
+  List(Nil, List("authorization=Bearer token", "x-api-key=secret")).foreach: headers =>
+    test(s"syncBlobs follows a redirect to another host, with headers $headers"):
+      withRemote(): (storage, storageUri, out) =>
+        val blob = StringVirtualFile1(out.resolve("blob.txt").toString, "content")
+        val digest = Digest(blob: HashedVirtualFileRef)
+        storage.cas.put(digest.hashHexString, "content".getBytes(StandardCharsets.UTF_8))
+        Using.resource(FakeBazelRemote(redirectBlobs = p => Some(s"$storageUri$p"))): remote =>
+          Using.resource(newStore(remote.uri, headers)): store =>
+            assert(store.syncBlobs(Seq[HashedVirtualFileRef](blob), out).size == 1)
+            assert(IO.read(out.resolve("blob.txt").toFile) == "content")
+          assert(remote.recorded.count(_.method == "GET") == 1)
+        assert(storage.recorded.nonEmpty)
+        assert(storage.recorded.forall: r =>
+          !r.headers.contains("authorization") && !r.headers.contains("x-api-key") &&
+            r.headers.get("user-agent") == Some(userAgent))
+
+  test("syncBlobs keeps the headers only on the cache's host across a chain of redirects"):
+    withRemote(): (storage, storageUri, out) =>
+      val blob = StringVirtualFile1(out.resolve("blob.txt").toString, "content")
+      val digest = Digest(blob: HashedVirtualFileRef)
+      storage.cas.put(digest.hashHexString, "content".getBytes(StandardCharsets.UTF_8))
+      val chain =
+        (p: String) => Some(if p.startsWith("/moved/") then s"$storageUri$p" else s"/moved$p")
+      Using.resource(FakeBazelRemote(redirectBlobs = chain)): remote =>
+        val headers = List("authorization=Bearer token", "x-api-key=secret")
+        Using.resource(newStore(remote.uri, headers)): store =>
+          assert(store.syncBlobs(Seq[HashedVirtualFileRef](blob), out).size == 1)
+        assert(remote.recorded.map(_.path).exists(_.startsWith("/moved/cas/")))
+        assert(remote.recorded.forall: r =>
+          r.headers.get("authorization") == Some("Bearer token") &&
+            r.headers.get("x-api-key") == Some("secret"))
+      assert(storage.recorded.nonEmpty)
+      assert(storage.recorded.forall: r =>
+        !r.headers.contains("authorization") && !r.headers.contains("x-api-key"))
+
+  List[(String, Option[String], (URI, String) => String, String => Boolean)](
+    ("is missing from", None, (u, p) => s"$u$p", _ == "Redirect target returned 404"),
+    ("gets an error status from", None, (u, _) => s"$u/x", _ == "Redirect target returned 400"),
+    (
+      "does not match its digest at",
+      Some("tampered"),
+      (u, p) => s"$u$p",
+      _ == "Redirect target failed: IOException"
+    ),
+    (
+      "is unreachable at",
+      None,
+      (_, p) => s"http://127.0.0.1:1$p",
+      _.startsWith("Redirect target failed: ")
+    ),
+    (
+      "keeps being redirected by",
+      None,
+      (_, p) => p,
+      _ == "Redirect target redirected more than 5 times"
+    ),
+    (
+      "has an unusable location at",
+      None,
+      (_, _) => "http://127.0.0.1/a b",
+      _ == "Redirect target failed: IllegalArgumentException"
+    ),
+  ).foreach: (problem, stored, location, expected) =>
+    test(s"syncBlobs fails one restore when the blob $problem the host it was redirected to"):
+      withRemote(): (storage, storageUri, out) =>
+        val blob = StringVirtualFile1(out.resolve("blob.txt").toString, "content")
+        stored.foreach: content =>
+          val bytes = content.getBytes(StandardCharsets.UTF_8)
+          storage.cas.put(Digest(blob: HashedVirtualFileRef).hashHexString, bytes)
+        val redirect = (p: String) => Some(location(storageUri, p))
+        Using.resource(FakeBazelRemote(redirectBlobs = redirect)): remote =>
+          Using.resource(newStore(remote.uri)): store =>
+            Try(store.syncBlobs(Seq[HashedVirtualFileRef](blob), out)) match
+              case Failure(e: HttpActionCacheStore.RedirectTargetError) =>
+                assert(expected(e.getMessage), e.getMessage)
+              case other => assert(false, other.toString)
+          assert(!Files.exists(out.resolve("blob.txt")))
 
   test("headers and the instance name are sent with every request"):
     withRemote(): (remote, uri, out) =>
