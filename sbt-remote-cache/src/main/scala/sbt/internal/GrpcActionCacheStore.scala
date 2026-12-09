@@ -192,21 +192,24 @@ object GrpcActionCacheStore:
       )
 
   /**
-   * Keeps the blobs a batch update stored. A batch reports its failures per blob inside a
-   * successful call, so a declined blob must not be recorded in the action result.
+   * Keeps the blobs a batch update stored, with the reason for each one it did not store. A batch
+   * reports its failures per blob inside a successful call, so a declined blob must not be recorded.
    */
   private[sbt] def storedBlobs(
       blobs: Seq[VirtualFile],
       responses: Seq[BatchUpdateBlobsResponse.Response],
-  ): Seq[HashedVirtualFileRef] =
-    val stored = responses.iterator
-      .filter(_.getStatus().getCode() == 0)
-      .map(r => BazelRemote.toDigest(r.getDigest()))
-      .toSet
-    blobs.flatMap: blob =>
+  ): (Seq[HashedVirtualFileRef], Map[String, String]) =
+    val statuses = responses.groupMapReduce(r => BazelRemote.toDigest(r.getDigest()))(
+      _.getStatus()
+    )((a, b) => if a.getCode() == 0 then a else b)
+    val (stored, failed) = blobs.partitionMap: blob =>
       val d = Digest(blob)
-      if stored(d) then Some(HashedVirtualFileRef.of(blob.id(), d.contentHashStr, d.sizeBytes))
-      else None
+      statuses.get(d) match
+        case Some(s) if s.getCode() == 0 =>
+          Left(HashedVirtualFileRef.of(blob.id(), d.contentHashStr, d.sizeBytes))
+        case Some(s) => Right(blob.id() -> s"code ${s.getCode()}: ${s.getMessage()}")
+        case None    => Right(blob.id() -> "missing from response")
+    (stored, failed.toMap)
 
   def chunkBytes(sizeBytes: Long): List[Long] =
     if sizeBytes <= 0 then Nil
@@ -377,7 +380,18 @@ class GrpcActionCacheStore private (
           )
       catch case _: TimeoutException => Nil
 
+  override private[sbt] def putBlobsWithReasons(
+      blobs: Seq[VirtualFile]
+  ): (Seq[HashedVirtualFileRef], Map[String, String]) =
+    if blobs.nonEmpty && blobs.map(_.sizeBytes).sum <= chunkSizeBytes then batchUpdate(blobs)
+    else (putBlobs(blobs), Map.empty)
+
   def batchUpdateBlobs(blobs: Seq[VirtualFile]): Seq[HashedVirtualFileRef] =
+    batchUpdate(blobs)._1
+
+  private def batchUpdate(
+      blobs: Seq[VirtualFile]
+  ): (Seq[HashedVirtualFileRef], Map[String, String]) =
     val b = BatchUpdateBlobsRequest.newBuilder()
     b.setInstanceName(instanceName)
     b.setDigestFunction(DigestFunction.Value.SHA256)
@@ -390,7 +404,7 @@ class GrpcActionCacheStore private (
     val req = b.build()
     val result = casTransferStubWithDeadline.batchUpdateBlobs(req)
     storedBlobs(blobs, result.getResponsesList().asScala.toList)
-  end batchUpdateBlobs
+  end batchUpdate
 
   def uploadBlobs(blobs: Seq[VirtualFile]): Future[Seq[HashedVirtualFileRef]] =
     Future.sequence(blobs.map(uploadBlob))

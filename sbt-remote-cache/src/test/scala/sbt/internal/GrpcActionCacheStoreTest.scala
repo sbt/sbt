@@ -158,13 +158,17 @@ object GrpcActionCacheStoreTest extends verify.BasicTestSuite:
       BatchUpdateBlobsResponse.Response
         .newBuilder()
         .setDigest(BazelRemote.toXDigest(Digest(blob)))
-        .setStatus(RpcStatus.newBuilder().setCode(code))
+        .setStatus(RpcStatus.newBuilder().setCode(code).setMessage(s"status $code"))
         .build()
-    val both = GrpcActionCacheStore.storedBlobs(Seq(a, b), Seq(response(a, 0), response(b, 0)))
-    assert(both.map(_.id) == Seq("a.txt", "b.txt"))
+    val (both, none) =
+      GrpcActionCacheStore.storedBlobs(Seq(a, b), Seq(response(a, 0), response(b, 0)))
+    assert(both.map(_.id) == Seq("a.txt", "b.txt") && none.isEmpty)
     // 7 is PERMISSION_DENIED in google.rpc.Code.
-    val one = GrpcActionCacheStore.storedBlobs(Seq(a, b), Seq(response(a, 0), response(b, 7)))
-    assert(one.map(_.id) == Seq("a.txt"))
+    val (one, denied) =
+      GrpcActionCacheStore.storedBlobs(Seq(a, b), Seq(response(a, 0), response(b, 7)))
+    assert(one.map(_.id) == Seq("a.txt") && denied == Map("b.txt" -> "code 7: status 7"))
+    val (_, missing) = GrpcActionCacheStore.storedBlobs(Seq(a, b), Seq(response(a, 0)))
+    assert(missing == Map("b.txt" -> "missing from response"))
 
   // scruff: ignore(no_default_param)
   private def newStore(requestTimeout: FiniteDuration = 60.seconds): GrpcActionCacheStore =
