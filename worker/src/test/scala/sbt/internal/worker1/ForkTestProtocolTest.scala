@@ -89,4 +89,30 @@ object ForkTestProtocolTest extends verify.BasicTestSuite:
     )
     val log = gson.fromJson("""{"id":null,"message":null}""", classOf[TestLogInfo])
     Predef.assert(log.id == 0L && log.tag == null && log.message == null)
+
+  test("discovered framework and test summary round-trip"):
+    val gson = WorkerMain.mkGson()
+    val fps = new ArrayList[sbt.testing.Fingerprint]()
+    fps.add(new SubclassFingerscan(false, "org.scalatest.Suite", false))
+    fps.add(new AnnotatedFingerscan(false, "org.junit.Test"))
+    val hashes = new ArrayList[String]()
+    hashes.add("sha256-abc")
+    val fw = gson.fromJson(
+      gson.toJson(new TestInfo.DiscoveredFramework("ScalaTest", fps, hashes)),
+      classOf[TestInfo.DiscoveredFramework]
+    )
+    Predef.assert(fw.name == "ScalaTest" && fw.fingerprints.size() == 2)
+    Predef.assert(fw.usedJarHashes.size() == 1 && fw.usedJarHashes.get(0) == "sha256-abc")
+    val unhashed = gson.fromJson(
+      gson.toJson(new TestInfo.DiscoveredFramework("Custom", fps, null)),
+      classOf[TestInfo.DiscoveredFramework]
+    )
+    Predef.assert(unhashed.usedJarHashes == null)
+    val summary = gson.fromJson(
+      gson.toJson(new ForkTestMain.ForkTestSummary(99L, "ScalaTest", "All passed")),
+      classOf[ForkTestMain.ForkTestSummary]
+    )
+    Predef.assert(
+      summary.id == 99L && summary.name == "ScalaTest" && summary.summary == "All passed"
+    )
 end ForkTestProtocolTest

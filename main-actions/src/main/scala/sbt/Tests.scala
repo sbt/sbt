@@ -513,11 +513,11 @@ object Tests:
     else if parallel then
       reduced[Output](
         results.toIndexedSeq,
-        { case (Output(v1, m1, _), Output(v2, m2, _)) =>
+        { case (Output(v1, m1, s1), Output(v2, m2, s2)) =>
           Output(
             (if severity(v1) < severity(v2) then v2 else v1): TestResult,
             Map((m1.toSeq ++ m2.toSeq)*),
-            Iterable.empty[Summary]
+            s1 ++ s2
           )
         }
       )
@@ -534,7 +534,7 @@ object Tests:
         val m = ms reduce { (m1: Map[String, SuiteResult], m2: Map[String, SuiteResult]) =>
           Map((m1.toSeq ++ m2.toSeq)*)
         }
-        Output(overall(rs), m, Iterable.empty)
+        Output(overall(rs), m, res.flatMap(_.summaries))
       }
   def overall(results: Iterable[TestResult]): TestResult =
     results.foldLeft(TestResult.Passed: TestResult) { (acc, result) =>

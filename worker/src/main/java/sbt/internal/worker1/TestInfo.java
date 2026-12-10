@@ -10,9 +10,23 @@ package sbt.internal.worker1;
 
 import java.io.Serializable;
 import java.util.ArrayList;
+import sbt.testing.Fingerprint;
 import sbt.testing.TaskDef;
 
 public class TestInfo implements Serializable {
+  public static class DiscoveredFramework implements Serializable {
+    public final String name;
+    public final ArrayList<Fingerprint> fingerprints;
+    public final ArrayList<String> usedJarHashes;
+
+    public DiscoveredFramework(
+        String name, ArrayList<Fingerprint> fingerprints, ArrayList<String> usedJarHashes) {
+      this.name = name;
+      this.fingerprints = fingerprints;
+      this.usedJarHashes = usedJarHashes;
+    }
+  }
+
   public static class TestRunner implements Serializable {
     public final ArrayList<String> implClassNames;
     public final ArrayList<String> mainRunnerArgs;

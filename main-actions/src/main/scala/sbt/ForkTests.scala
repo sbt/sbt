@@ -106,11 +106,11 @@ private[sbt] object ForkTests:
         case _                 => none[TestsListener]
       val resultsAcc = mutable.Map.empty[String, SuiteResult]
       val randomId = r.nextLong()
-      def testOutputResult =
+      def testOutputResult(summaries: Seq[Tests.Summary]) =
         TestOutput(
           overall(resultsAcc.values.map(_.result)),
           resultsAcc.toMap,
-          Iterable.empty
+          summaries
         )
       val taskdefs = opts.tests.map: t =>
         new TaskDef(
@@ -166,7 +166,7 @@ private[sbt] object ForkTests:
             w.println(json)
             if wl.blockForResponse() != 0 then
               throw MessageOnlyException("Forked test harness failed")
-            testOutputResult
+            testOutputResult(wl.summaries.toVector)
           finally WorkerExchange.unregisterListener(wl)
       testListeners.foreach(_.doComplete(result.overall))
       result
@@ -194,6 +194,7 @@ private class React(
 
   /** Events per test group, accumulated for [[SuiteResult]] (listeners get each event immediately). */
   private val progressEvents = mutable.Map.empty[String, mutable.ArrayBuffer[testing.Event]]
+  val summaries = mutable.ListBuffer.empty[Tests.Summary]
   override def apply(line: String): Unit =
     try
       val o = JsonParser.parseString(line).getAsJsonObject()
@@ -271,6 +272,11 @@ private class React(
           log.trace(info.error)
           promise.failure(info.error)
         else ()
+      case "testSummary" =>
+        val params = o.getAsJsonObject("params")
+        val info = g.fromJson(params, classOf[ForkTestMain.ForkTestSummary])
+        if info != null && info.id == id && info.name != null then
+          summaries += Tests.Summary(info.name, Option(info.summary).getOrElse(""))
       case _ => ()
     end match
   end processNotification
