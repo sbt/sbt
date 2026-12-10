@@ -416,7 +416,7 @@ class GenericPublisher private[sbt] (
 
     artifacts.foreach { case (artifact, sourceFile) =>
       val folder = typeToFolder(artifact.`type`)
-      val classifier = artifact.classifier.map("-" + _).getOrElse("")
+      val classifier = artifact.classifier.getOrElse("")
       val artifactName = moduleName
       val pathPattern = substituteIvyArtifactPattern(
         artifactPattern,
