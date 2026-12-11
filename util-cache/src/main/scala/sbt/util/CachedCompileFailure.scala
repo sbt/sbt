@@ -8,9 +8,11 @@
 
 package sbt.util
 
+import java.io.File
+import scala.util.Try
 import sjsonnew.{ Builder, JsonFormat, Unbuilder, deserializationError }
 import sbt.internal.util.codec.{ ProblemFormats, SeverityFormats, PositionFormats }
-import xsbti.{ CompileFailed, Problem, Severity }
+import xsbti.{ CompileFailed, FileConverter, Problem, Severity, VirtualFileRef }
 
 /**
  * A wrapper around GenericFailure for CompileFailed exceptions.
@@ -24,6 +26,10 @@ final case class CachedCompileFailure(underlying: GenericFailure):
     override def arguments(): Array[String] = Array.empty
     override def problems(): Array[Problem] = underlying.problems.toArray
     override def getMessage(): String = underlying.message.getOrElse("")
+
+  private[util] def rebase(converter: FileConverter): CachedCompileFailure =
+    val problems = underlying.problems.map(CachedCompileFailure.rebaseProblem(_, converter))
+    copy(underlying = underlying.withProblems(problems))
 
   /** Replay problems to the logger so users see the cached errors/warnings. */
   def replay(logger: Logger): Unit =
@@ -42,6 +48,65 @@ object CachedCompileFailure
     with sjsonnew.BasicJsonProtocol:
 
   private val CompileFailedKind = "CompileFailed"
+
+  private val Scala3Header =
+    """((?:\x1b\[[0-9;]*m)*-- .+?: )(.+)(:\d+:\d+(?:[ \t-]|\x1b\[[0-9;]*m)*\r?)""".r
+
+  private def rebaseProblem(problem: Problem, converter: FileConverter): Problem =
+    import InterfaceUtil.{ jl2l, toOption }
+    val pos = problem.position
+    val previous = toOption(pos.sourceFile)
+    val resolved = for
+      id <- toOption(pos.sourcePath) if id.startsWith("${")
+      file <- Try:
+        val path = converter.toPath(VirtualFileRef.of(id))
+        Option.when(path.isAbsolute)(path.toFile)
+      .toOption.flatten
+      if !previous.contains(file)
+    yield (id, file)
+    resolved.fold(problem): (id, file) =>
+      val rebasedPos = InterfaceUtil.position(
+        toOption(pos.line),
+        pos.lineContent,
+        toOption(pos.offset),
+        toOption(pos.pointer),
+        toOption(pos.pointerSpace),
+        Some(id),
+        Some(file),
+        toOption(pos.startOffset),
+        toOption(pos.endOffset),
+        toOption(pos.startLine),
+        toOption(pos.startColumn),
+        toOption(pos.endLine),
+        toOption(pos.endColumn),
+      )
+      val rendered = toOption(problem.rendered).flatMap: text =>
+        rebaseRendered(text, id, previous, file)
+      InterfaceUtil.problem(
+        problem.category,
+        rebasedPos,
+        problem.message,
+        problem.severity,
+        rendered,
+        toOption(problem.diagnosticCode),
+        jl2l(problem.diagnosticRelatedInformation),
+        jl2l(problem.actions),
+      )
+  end rebaseProblem
+
+  private def rebaseRendered(
+      text: String,
+      id: String,
+      previous: Option[File],
+      file: File,
+  ): Option[String] =
+    val (header, body) = text.span(_ != '\n')
+    header match
+      case Scala3Header(prefix, path, suffix) =>
+        val nativePath = path.replace('/', File.separatorChar)
+        if path == id || nativePath == file.getPath then Some(text)
+        else Option.when(previous.exists(_.getPath == nativePath))(s"$prefix$file$suffix$body")
+      case _ => None
 
   /**
    * Format a problem for display. Uses the `rendered` field if available (Scala 3),

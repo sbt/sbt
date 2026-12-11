@@ -220,8 +220,9 @@ object ActionCache:
       case Left(Some((failure, result)))
           if CachedCompileFailure.hasSufficientInfo(failure.toException) =>
         config.cacheEventLog.append(ActionCacheEvent.Found("cached-failure"))
+        val rebased = failure.rebase(fileConverter)
         // Replay problems to the logger so users see the cached errors/warnings
-        failure.replay(config.logger)
+        rebased.replay(config.logger)
         logExec(
           SpawnExec(
             input = spawnInput,
@@ -231,7 +232,7 @@ object ActionCache:
             origin = result.origin,
           )
         )
-        throw failure.toException
+        throw rebased.toException
       case Left(_) => organicTask
     end match
   end cache

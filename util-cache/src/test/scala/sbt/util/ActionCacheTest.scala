@@ -589,6 +589,110 @@ object ActionCacheTest extends BasicTestSuite:
   test("Disk cache caches CompileFailed exceptions"):
     withDiskCache(testCachedCompileFailure)
 
+  test("Disk cache replays compile failures at the current project source path"):
+    import sjsonnew.BasicJsonProtocol.given
+    withDiskCache: disk =>
+      IO.withTemporaryDirectory: tempDir =>
+        val relativePath = "src/main/scala/Fixture.scala"
+        val rootA = tempDir / "a"
+        val rootB = tempDir / "b"
+        val sourceA = rootA / relativePath
+        val sourceB = rootB / relativePath
+        val lineContent = s"val x: Int = \"$sourceA\""
+        IO.write(sourceA, lineContent)
+        IO.write(sourceB, lineContent)
+
+        def rendered(source: File): String =
+          s"\u001b[31m\u001b[31m-- [E007] Type Mismatch Error: $source:1:13 \u001b[0m\u001b[0m\n1 |$lineContent"
+
+        val errors = Vector.newBuilder[String]
+        val logger = new Logger:
+          override def trace(t: => Throwable): Unit = ()
+          override def success(message: => String): Unit = ()
+          override def log(level: Level.Value, message: => String): Unit =
+            if level == Level.Error then errors += message
+
+        val prefix = "${BASE}/"
+        def converterFor(root: File): FileConverter = new FileConverter:
+          override def toPath(ref: VirtualFileRef): Path =
+            root.toPath.resolve(ref.id.stripPrefix(prefix))
+          override def toVirtualFile(path: Path): VirtualFile =
+            val relative = root.toPath.relativize(path).toString.replace('\\', '/')
+            StringVirtualFile1(s"$prefix$relative", IO.read(path.toFile))
+
+        val sourceId = converterFor(rootA).toVirtualFile(sourceA.toPath).id
+        val pos = InterfaceUtil.position(
+          Some(1),
+          lineContent,
+          Some(13),
+          Some(13),
+          Some(" " * 13),
+          Some(sourceId),
+          Some(sourceA),
+          Some(13),
+          Some(14),
+          Some(1),
+          Some(13),
+          Some(1),
+          Some(14),
+        )
+        val problemMessage = "Found: String, Required: Int"
+        val otherLocation = rendered(rootA / "Inlined.scala")
+        def problem(preview: Option[String]): Problem =
+          InterfaceUtil.problem(
+            "Test",
+            pos,
+            problemMessage,
+            Severity.Error,
+            preview,
+            None,
+            Nil,
+            Nil
+          )
+        val failure = new CompileFailed:
+          override def arguments(): Array[String] = Array.empty
+          override def problems(): Array[Problem] =
+            Array(problem(Some(rendered(sourceA))), problem(None), problem(Some(otherLocation)))
+          override def getMessage(): String = "Compilation failed"
+        var called = 0
+        val action: String => InternalActionResult[Int] = _ =>
+          called += 1
+          throw failure
+
+        def run(root: File, source: File): CompileFailed =
+          val converter = converterFor(root)
+          val config =
+            BuildWideCacheConfiguration(disk, root.toPath, converter, logger, CacheEventLog())
+          val key = converter.toVirtualFile(source.toPath).id
+          try
+            ActionCache.cache(key, Digest.zero, Digest.zero, tags, config)(action)
+            throw AssertionError("Expected CompileFailed to be thrown")
+          catch case e: CompileFailed => e
+
+        run(rootA, sourceA)
+        run(rootA, sourceA)
+        val sameRootErrors = errors.result()
+        errors.clear()
+        val replayed = run(rootB, sourceB).problems()
+        val fallback = s"$sourceId:1:13: $problemMessage\n$lineContent\n${" " * 13}^"
+        val sameRootDisplay = Vector(rendered(sourceA), fallback, otherLocation)
+        val movedDisplay = Vector(rendered(sourceB), fallback, fallback)
+        val positions = replayed.toVector.map(_.position)
+        val positionFiles = positions.map(_.sourceFile.get()).distinct
+        val sourceIds = positions.map(_.sourcePath.get()).distinct
+        val converter = converterFor(rootB)
+        val locations = sourceIds.map(id => converter.toPath(VirtualFileRef.of(id)))
+        val lines = positions.map(_.line.get().intValue).distinct
+        val endColumns = positions.map(_.endColumn.get().intValue).distinct
+        assert(called == 1)
+        assert(sameRootErrors == sameRootDisplay)
+        assert(errors.result() == movedDisplay)
+        assert(positionFiles == Vector(sourceB))
+        assert(sourceIds == Vector(sourceId))
+        assert(locations == Vector(sourceB.toPath))
+        assert(lines == Vector(1))
+        assert(endColumns == Vector(14))
+
   test("Exec log records the store that served a cache hit"):
     import sjsonnew.BasicJsonProtocol.*
     val action: ((Int, Int)) => InternalActionResult[Int] =
