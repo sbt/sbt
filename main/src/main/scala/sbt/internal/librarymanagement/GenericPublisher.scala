@@ -62,7 +62,7 @@ class GenericPublisher private[sbt] (
     val ms = module.moduleSettings.asInstanceOf[ModuleDescriptorConfiguration]
     val mid = ms.module
     val info = configuration.moduleInfo.orElse(Option(ms.moduleInfo))
-    val deps = module.directDependencies
+    val deps = module.directDependencies.map(_.excludeAll(ms.excludes*))
     val extra = configuration.extra.getOrElse(scala.xml.NodeSeq.Empty)
     val confs = configuration.configurations
     val scalaInfo = ms.scalaModuleInfo

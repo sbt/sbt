@@ -10,6 +10,7 @@ lazy val root = (project in file(".")).settings(
   homepage := Some(uri("https://example.com/pom_test_url")),
   TaskKey[Unit]("checkPom") := checkPom.value,
   TaskKey[Unit]("checkExtra") := checkExtra.value,
+  TaskKey[Unit]("checkExclusions") := checkExclusions.value,
   TaskKey[Unit]("checkVersionPlusMapping") := checkVersionPlusMapping.value,
   TaskKey[Unit]("checkAPIURL") := checkAPIURL.value,
   TaskKey[Unit]("checkReleaseNotesURL") := checkReleaseNotesURL.value,
@@ -20,7 +21,9 @@ lazy val root = (project in file(".")).settings(
     val p = makePomConfiguration.value
     p.withExtra(<extra-tag/>)
   },
-  libraryDependencies += "com.google.code.findbugs" % "jsr305" % "1.3.+"
+  excludeDependencies += "com.example" %% "project-excluded",
+  libraryDependencies += ("com.google.code.findbugs" % "jsr305" % "1.3.+")
+    .exclude("com.example" % "jsr305-excluded")
 )
 
 val readPom = TaskKey[Elem]("read-pom")
@@ -53,6 +56,23 @@ lazy val checkVersionPlusMapping = readPom.map: pomXml =>
     if (dep \ "version").text != "[1.3,1.4)"
   } sys.error(s"Found dependency with invalid maven version: $dep")
   ()
+
+lazy val checkExclusions = Def.task:
+  val pom = readPom.value
+  val scalaBinary = scalaBinaryVersion.value
+  val projectExclusion = "com.example" -> s"project-excluded_$scalaBinary"
+  val dependencyExclusion = "com.example" -> "jsr305-excluded"
+  val dependencies = pom \ "dependencies" \ "dependency"
+  assert(dependencies.size > 1)
+  assert(dependencies.exists(dep => (dep \ "artifactId").text == "jsr305"))
+  dependencies.foreach: dep =>
+    val artifactId = (dep \ "artifactId").text
+    val actual = (dep \ "exclusions" \ "exclusion").map: exclusion =>
+      (exclusion \ "groupId").text -> (exclusion \ "artifactId").text
+    val expected =
+      if artifactId == "jsr305" then Set(projectExclusion, dependencyExclusion)
+      else Set(projectExclusion)
+    assert(actual.toSet == expected, s"Expected $expected on $artifactId, got $actual")
 
 lazy val checkAPIURL = readPom.map: pomXml =>
   val notes = pomXml \ "properties" \ "info.apiURL"
