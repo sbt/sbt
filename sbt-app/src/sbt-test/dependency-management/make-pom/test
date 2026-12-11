@@ -1,5 +1,6 @@
 > checkPom
 > checkExtra
+> checkExclusions
 > checkVersionPlusMapping
 > checkAPIURL
 > checkReleaseNotesURL
