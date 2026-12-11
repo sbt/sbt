@@ -1441,6 +1441,51 @@ object ActionCacheTest extends BasicTestSuite:
       catch case e: IOException => e.getMessage
     assert(message.contains("failed to store 1 of 1 blobs"), message)
 
+  // StringVirtualFile1, like MappedVirtualFile, neither equals nor hashes like the plain refs a
+  // remote store returns, which from five blobs on made every uploaded blob count as missing.
+  test("putBlobsIfNeeded counts uploaded blobs whose refs are a different class"):
+    class PlainRefStore(present: Set[String]) extends AbstractActionCacheStore:
+      override def storeName: String = "plain-ref"
+      override def get(request: GetActionResultRequest): Either[Throwable, ActionResult] =
+        Left(notFound)
+      override def put(request: UpdateActionResultRequest): Either[Throwable, ActionResult] =
+        Left(notFound)
+      override def putBlobs(blobs: Seq[VirtualFile]): Seq[HashedVirtualFileRef] =
+        blobs.map(b => HashedVirtualFileRef.of(b.id, b.contentHashStr, b.sizeBytes))
+      override def syncBlobs(refs: Seq[HashedVirtualFileRef], outputDirectory: Path): Seq[Path] =
+        Nil
+      override def findBlobs(refs: Seq[HashedVirtualFileRef]): Seq[HashedVirtualFileRef] =
+        refs.filter(r => present(r.id))
+    val blobs = (1 to 6).map(i => StringVirtualFile1(s"f$i.txt", s"content $i"))
+    val ids = blobs.map(_.id)
+    assert(PlainRefStore(Set.empty).putBlobsIfNeeded(blobs).map(_.id) == ids)
+    assert(PlainRefStore(Set("f1.txt", "f4.txt")).putBlobsIfNeeded(blobs).map(_.id) == ids)
+
+  test("putBlobsIfNeeded names the blobs that did not land, with the store's reasons"):
+    class ReasonStore extends AbstractActionCacheStore:
+      override def storeName: String = "reasons"
+      override def get(request: GetActionResultRequest): Either[Throwable, ActionResult] =
+        Left(notFound)
+      override def put(request: UpdateActionResultRequest): Either[Throwable, ActionResult] =
+        Left(notFound)
+      override def putBlobs(blobs: Seq[VirtualFile]): Seq[HashedVirtualFileRef] = Nil
+      override private[sbt] def putBlobsWithReasons(blobs: Seq[VirtualFile]) =
+        (blobs.take(1), Map("f2.txt" -> "code 7: denied"))
+      override def syncBlobs(refs: Seq[HashedVirtualFileRef], outputDirectory: Path): Seq[Path] =
+        Nil
+      override def findBlobs(refs: Seq[HashedVirtualFileRef]): Seq[HashedVirtualFileRef] = Nil
+    val blobs = (1 to 8).map(i => StringVirtualFile1(s"f$i.txt", s"content $i"))
+    val message =
+      try
+        ReasonStore().putBlobsIfNeeded(blobs)
+        "no exception"
+      catch case e: IOException => e.getMessage
+    assert(
+      message == "failed to store 7 of 8 blobs: f2.txt (code 7: denied), f3.txt (not stored), " +
+        "f4.txt (not stored), f5.txt (not stored), f6.txt (not stored), and 2 more",
+      message
+    )
+
   test("Disk cache recovers when the cache directory is deleted mid-session"):
     withDiskCache: cache =>
       IO.withTemporaryDirectory: outDir =>
