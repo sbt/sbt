@@ -92,10 +92,12 @@ trait AbstractActionCacheStore extends ActionCacheStore:
     // Recording an action result for blobs that did not land leaves an entry its key cannot be
     // served from, so the caller has to see the failure rather than a shorter output list.
     if failed.nonEmpty then
+      val maxListed = 5
       val details = failed
-        .take(5)
+        .take(maxListed)
         .map(ref => s"${ref.id} (${reasons.getOrElse(ref.id, "not stored")})")
-      val more = if failed.size > 5 then s", and ${failed.size - 5} more" else ""
+      val more =
+        if failed.size > maxListed then s", and ${failed.size - maxListed} more" else ""
       throw IOException(
         s"failed to store ${failed.size} of ${blobs.size} blobs: ${details.mkString(", ")}$more"
       )
