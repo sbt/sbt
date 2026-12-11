@@ -19,8 +19,8 @@ publishTo := Some(
 
 useIvy := false
 
-Compile / packageDoc / publishArtifact := false
-Compile / packageSrc / publishArtifact := false
+Compile / packageDoc / publishArtifact := true
+Compile / packageSrc / publishArtifact := true
 
 val startPublishServer = taskKey[Unit]("Start HTTP server that accepts PUT to repo directory")
 startPublishServer := {
@@ -71,6 +71,11 @@ checkIvylessPublish := {
   assert(jarFile.exists, s"Expected $jarFile to exist")
   assert((moduleDir / "jars" / s"$moduleName.jar.md5").exists, s"Expected md5 checksum to exist")
   assert((moduleDir / "jars" / s"$moduleName.jar.sha1").exists, s"Expected sha1 checksum to exist")
+
+  val srcJar = moduleDir / "srcs" / s"$moduleName-sources.jar"
+  assert(srcJar.exists, s"Expected $srcJar to exist")
+  val docJar = moduleDir / "docs" / s"$moduleName-javadoc.jar"
+  assert(docJar.exists, s"Expected $docJar to exist")
 
   val ivyFile = moduleDir / "ivys" / "ivy.xml"
   assert(ivyFile.exists, s"Expected $ivyFile to exist")
