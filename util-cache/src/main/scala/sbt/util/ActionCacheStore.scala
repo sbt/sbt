@@ -82,9 +82,8 @@ trait AbstractActionCacheStore extends ActionCacheStore:
     // after its CAS entry is written.
     val materialized: Seq[HashedVirtualFileRef] = blobs.map: blob =>
       HashedVirtualFileRef.of(blob.id, blob.contentHashStr, blob.sizeBytes)
-    // Stores return VirtualFile and HashedVirtualFileRef implementations whose equals and
-    // hashCode disagree with each other, so match the blobs by id. See
-    // https://github.com/sbt/zinc/issues/1915.
+    // Stores may return plain HashedVirtualFileRef values for the task's VirtualFiles, and the
+    // two never compare equal (https://github.com/sbt/zinc/pull/1916), so match the blobs by id.
     val found = findBlobs(blobs).map(_.id).toSet
     val missing = blobs.filterNot(blob => found(blob.id))
     val (uploaded, reasons) = putBlobsWithReasons(missing)
