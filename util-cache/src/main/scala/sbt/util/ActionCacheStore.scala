@@ -70,26 +70,39 @@ trait ActionCacheStore:
 end ActionCacheStore
 
 trait AbstractActionCacheStore extends ActionCacheStore:
+  /** Like putBlobs, also giving the reason each blob that was not stored was refused, by id. */
+  private[sbt] def putBlobsWithReasons(
+      blobs: Seq[VirtualFile]
+  ): (Seq[HashedVirtualFileRef], Map[String, String]) =
+    (putBlobs(blobs), Map.empty)
+
   def putBlobsIfNeeded(blobs: Seq[VirtualFile]): Seq[HashedVirtualFileRef] =
     // Read each blob's hash and size once, up front, and return only these plain value refs:
     // serializing the ActionResult afterwards does no file I/O, and nothing re-stats a blob
     // after its CAS entry is written.
-    val materialized: Seq[(VirtualFile, HashedVirtualFileRef)] = blobs.map: blob =>
-      blob -> HashedVirtualFileRef.of(blob.id, blob.contentHashStr, blob.sizeBytes)
-    val found = findBlobs(blobs).toSet
-    val missing = blobs.flatMap: blob =>
-      val ref: HashedVirtualFileRef = blob
-      if found.contains(ref) then None
-      else Some(blob)
-    val combined = putBlobs(missing).toSet ++ found
-    val stored = materialized.flatMap: (blob, plain) =>
-      val ref: HashedVirtualFileRef = blob
-      if combined.contains(ref) then Some(plain) else None
+    val materialized: Seq[HashedVirtualFileRef] = blobs.map: blob =>
+      HashedVirtualFileRef.of(blob.id, blob.contentHashStr, blob.sizeBytes)
+    // Stores may return plain HashedVirtualFileRef values for the task's VirtualFiles, and the
+    // two never compare equal (https://github.com/sbt/zinc/pull/1916), so match the blobs by id.
+    val found = findBlobs(blobs).map(_.id).toSet
+    val missing = blobs.filterNot(blob => found(blob.id))
+    val (uploaded, reasons) = putBlobsWithReasons(missing)
+    val storedIds = found ++ uploaded.map(_.id)
+    val (stored, failed) = materialized.partition(ref => storedIds(ref.id))
     // Recording an action result for blobs that did not land leaves an entry its key cannot be
     // served from, so the caller has to see the failure rather than a shorter output list.
-    if stored.size != blobs.size then
-      throw IOException(s"failed to store ${blobs.size - stored.size} of ${blobs.size} blobs")
+    if failed.nonEmpty then
+      val maxListed = 5
+      val details = failed
+        .take(maxListed)
+        .map(ref => s"${ref.id} (${reasons.getOrElse(ref.id, "not stored")})")
+      val more =
+        if failed.size > maxListed then s", and ${failed.size - maxListed} more" else ""
+      throw IOException(
+        s"failed to store ${failed.size} of ${blobs.size} blobs: ${details.mkString(", ")}$more"
+      )
     stored
+  end putBlobsIfNeeded
 
   def notFound: Throwable =
     new RuntimeException("not found")
