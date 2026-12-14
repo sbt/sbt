@@ -36,7 +36,7 @@ import sbt.librarymanagement.{
   SemanticSelector,
   VersionNumber
 }
-import sbt.util.{ ActionCacheStore, Logger, ReadOnlyCacheStore }
+import sbt.util.{ ActionCache, ActionCacheStore, Logger, ReadOnlyCacheStore }
 import scala.jdk.CollectionConverters.*
 import scala.jdk.OptionConverters.*
 import scala.util.{ Random, Using }
@@ -748,6 +748,7 @@ object Compiler:
   /**
    * Without a previous analysis nothing tracks the class directory's products, and scalac cannot
    * write through a restored link into the read-only CAS (sbt/sbt#9975), so both are deleted.
+   * The directory zip goes too, so that a later cache hit re-extracts it (sbt/sbt#10163).
    */
   private[sbt] def dropProductsWithoutAnalysis(ci: Inputs, log: Logger): Unit =
     val classesDir = ci.options.classesDirectory
@@ -755,7 +756,9 @@ object Compiler:
       val dropped = Using.resource(Files.walk(classesDir)):
         _.iterator.asScala.drop(1).filter(p => Files.isSymbolicLink(p) || isProduct(p)).toList
       dropped.foreach(Files.deleteIfExists)
-      if dropped.nonEmpty then log.debug(s"dropped ${dropped.size} class files under $classesDir")
+      if dropped.nonEmpty then
+        Files.deleteIfExists(ActionCache.dirZipPath(classesDir))
+        log.debug(s"dropped ${dropped.size} class files under $classesDir")
 
   private val productExtensions = Seq(".class", ".tasty", ".sjsir", ".nir")
 
