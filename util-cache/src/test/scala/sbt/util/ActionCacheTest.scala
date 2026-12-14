@@ -368,6 +368,37 @@ object ActionCacheTest extends BasicTestSuite:
           assert(Files.readString(out, StandardCharsets.UTF_8) == "foo")
           assertMaterialized(cache, out)
 
+  test("Disk cache never leaves a synced output missing while replacing it"):
+    withDiskCache: cache =>
+      IO.withTemporaryDirectory: tempDir =>
+        val in = StringVirtualFile1(s"$tempDir/out/a.jar", "foo")
+        val ref = cache.putBlobs(in :: Nil).head
+        val out = (tempDir / "out" / "a.jar").toPath()
+        val staging = (tempDir / "staging").toPath()
+        Files.createDirectories(out.getParent())
+        Files.createDirectories(staging)
+        @volatile var done = false
+        @volatile var missing = 0
+        val watcher = new Thread(() =>
+          while !done do
+            if Files.exists(out, LinkOption.NOFOLLOW_LINKS) then ()
+            else missing += 1
+        )
+        Files.writeString(out, "foo", StandardCharsets.UTF_8)
+        watcher.start()
+        try
+          for i <- 1 to 300 do
+            val regular = staging.resolve(s"a$i.jar")
+            Files.writeString(regular, "foo", StandardCharsets.UTF_8)
+            Files.move(regular, out, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            Util.ignoreResult(cache.syncBlobs(ref :: Nil, tempDir.toPath()))
+        finally
+          done = true
+          watcher.join()
+        assert(missing == 0, s"$out was missing $missing times")
+        assert(Files.readString(out, StandardCharsets.UTF_8) == "foo")
+        assert(Files.list(out.getParent()).iterator().asScala.toList == List(out))
+
   test("packageDirectory drops a dangling link instead of failing"):
     IO.withTemporaryDirectory: tempDir =>
       val outputDirectory = tempDir.toPath()
