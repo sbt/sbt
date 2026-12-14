@@ -6,6 +6,7 @@ import java.nio.ByteBuffer
 import java.nio.file.{
   Files,
   FileSystemException,
+  LinkOption,
   NoSuchFileException,
   Path,
   Paths,
@@ -501,26 +502,31 @@ case class DiskActionCacheStore(base: Path, converter: FileConverter)
     // user enable Developer Mode on Windows 10+ to create symbolic links.
     def linkOrCopy(outPath: Path): Path =
       Retry:
-        // A link whose blob is gone fails Files.exists but still blocks createSymbolicLink.
-        if Files.isSymbolicLink(outPath) then Files.deleteIfExists(outPath)
-        else if Files.exists(outPath) then IO.delete(outPath.toFile())
-        if symlinkSupported.get() && !copyOnRestore(outPath) && Files.exists(casFile) then
-          try Files.createSymbolicLink(outPath, casFile)
-          catch
-            case e: FileSystemException =>
-              val msg = Option(e.getMessage).getOrElse("")
-              val isSymlinkNotSupported =
-                msg.contains("privilege") ||
-                  msg.contains("Operation not permitted") ||
-                  msg.contains("A required privilege is not held")
-              if isSymlinkNotSupported then
-                if Util.isWindows then
-                  scala.Console.err.println(
-                    "[info] failed to a create symbolic link. consider enabling Developer Mode"
-                  )
-                symlinkSupported.set(false)
-              copyFile(outPath)
-        else copyFile(outPath)
+        if Files.isDirectory(outPath, LinkOption.NOFOLLOW_LINKS) then IO.delete(outPath.toFile())
+        val staged =
+          outPath.resolveSibling(s".${outPath.getFileName}.${java.util.UUID.randomUUID()}.tmp")
+        try
+          stageLinkOrCopy(outPath, staged)
+          Files.move(staged, outPath, StandardCopyOption.ATOMIC_MOVE)
+        finally Files.deleteIfExists(staged)
+    def stageLinkOrCopy(outPath: Path, staged: Path): Path =
+      if symlinkSupported.get() && !copyOnRestore(outPath) && Files.exists(casFile) then
+        try Files.createSymbolicLink(staged, casFile)
+        catch
+          case e: FileSystemException =>
+            val msg = Option(e.getMessage).getOrElse("")
+            val isSymlinkNotSupported =
+              msg.contains("privilege") ||
+                msg.contains("Operation not permitted") ||
+                msg.contains("A required privilege is not held")
+            if isSymlinkNotSupported then
+              if Util.isWindows then
+                scala.Console.err.println(
+                  "[info] failed to a create symbolic link. consider enabling Developer Mode"
+                )
+              symlinkSupported.set(false)
+            copyFile(staged)
+      else copyFile(staged)
     def writeFileAndNotify(outPath: Path): Path =
       Option(outPath.getParent()).foreach(parent => IO.createDirectory(parent.toFile()))
       val result = linkOrCopy(outPath)
@@ -548,7 +554,6 @@ case class DiskActionCacheStore(base: Path, converter: FileConverter)
             result
           else
             // println(s"- syncFile: $p has different digest")
-            IO.delete(p.toFile())
             writeFileAndNotify(p)
         catch
           // in theory, Fies.exists(...) should have caught this,
