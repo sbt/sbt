@@ -383,27 +383,30 @@ class CoursierDependencyResolution(
       val report = UpdateRun.update(updateParams0, verbosityLevel, log)
       if lockDataOpt.isEmpty then
         conf.lockFile.foreach: lockFile =>
-          val artifactMap = artifactResult
-            .groupBy(_._1)
-            .view
-            .mapValues(_.map {
-              case (_, Right(pub), art, _) =>
-                val originalUrl =
-                  lmcoursier.internal.CacheUrlConversion.cacheFileToOriginalUrl(art.url, cache)
-                (originalUrl, pub.classifier.value, pub.ext.value)
-              case (_, Left(pub), art, _) =>
-                sys.error("unsupported")
-            })
-            .toMap
-          ResolutionSerializer.extractLockFileData(
-            resolutions,
-            resolutionParams,
-            conf.scalaVersion,
-            "2.0.0",
-            artifactMap
-          ) match
-            case Right(lockData) => LockFile.write(lockFile, lockData)
-            case Left(err)       => throw err
+          val isDependencyLockFile = LockFile.read(lockFile).exists(_.buildClock.length == 64)
+          if !isDependencyLockFile then
+            val artifactMap = artifactResult
+              .groupBy(_._1)
+              .view
+              .mapValues(_.map {
+                case (_, Right(pub), art, _) =>
+                  val originalUrl =
+                    lmcoursier.internal.CacheUrlConversion.cacheFileToOriginalUrl(art.url, cache)
+                  (originalUrl, pub.classifier.value, pub.ext.value)
+                case (_, Left(pub), art, _) =>
+                  sys.error("unsupported")
+              })
+              .toMap
+            ResolutionSerializer.extractLockFileData(
+              resolutions,
+              resolutionParams,
+              conf.scalaVersion,
+              "2.0.0",
+              artifactMap
+            ) match
+              case Right(lockData) => LockFile.write(lockFile, lockData)
+              case Left(err)       => throw err
+          end if
       end if
       report
     e.left.map(unresolvedWarningOrThrow(module0.module, uwconfig, _))
