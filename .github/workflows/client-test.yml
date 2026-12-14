@@ -103,6 +103,10 @@ jobs:
       run: |
         # test building sbtn on macOS (sbtw native-image dropped: scopt lazy vals break under Graal)
         ./sbt "-Dsbt.io.virtual=false" nativeImage
+        # smoke test native Image under a pty, so JLine loads its JNI library (#10191)
+        script -q sbtn-out.txt ./target/out/jvm/u/sbt-client/bin/sbtn --sbt-script=$(pwd)/sbt about
+        ./target/out/jvm/u/sbt-client/bin/sbtn --sbt-script=$(pwd)/sbt shutdown
+        if grep -q "restricted method" sbtn-out.txt; then cat sbtn-out.txt; exit 1; fi
         # test launcher script
         launcher-package/bin/coursier resolve
         sbt -Dsbt.build.version=$TEST_SBT_VER launcherPackageIntegrationTest/test
