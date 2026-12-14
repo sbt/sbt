@@ -1,0 +1,9 @@
+> compile
+> checkClasses
+> deleteAnalysis
+$ copy-file A.scala saved/A.scala
+$ copy-file changes/A.scala A.scala
+-> compile
+$ copy-file saved/A.scala A.scala
+> compile
+> checkClasses
