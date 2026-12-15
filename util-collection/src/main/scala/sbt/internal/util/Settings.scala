@@ -12,6 +12,7 @@ import sbt.util.Show
 import Util.{ nil, nilSeq }
 import scala.annotation.tailrec
 import scala.jdk.CollectionConverters.*
+import scala.util.hashing.MurmurHash3
 
 // delegates should contain the input ScopeType as the first entry
 // this trait is intended to be mixed into an object
@@ -26,6 +27,20 @@ trait Init:
 
   sealed case class ScopedKey[A](scope: ScopeType, key: AttributeKey[A]) extends KeyedInitialize[A]:
     def scopedKey = this
+
+    override val hashCode: Int =
+      var h = MurmurHash3.mix(MurmurHash3.productSeed, scope.##)
+      h = MurmurHash3.mix(h, if key == null then 0 else key.hashCode)
+      MurmurHash3.finalizeHash(h, 2)
+
+    override def equals(other: Any): Boolean =
+      (this eq other.asInstanceOf[AnyRef]) || (other match
+        case that: ScopedKey[?] =>
+          this.hashCode == that.hashCode &&
+          ((this.key eq that.key) || this.key == that.key) &&
+          ((this.scope.asInstanceOf[AnyRef] eq that.scope.asInstanceOf[AnyRef]) ||
+            this.scope == that.scope)
+        case _ => false)
   end ScopedKey
 
   type SettingSeq[A] = Seq[Setting[A]]
@@ -176,6 +191,13 @@ trait Init:
   def empty(using delegates: ScopeType => Seq[ScopeType]): Settings =
     Settings0(Set.empty, Set.empty, Map.empty, delegates)
 
+  private[util] def makeSettings(
+      scopes: Set[ScopeType],
+      attributeKeys: Set[AttributeKey[?]],
+      data: Map[ScopedKey[?], Any]
+  )(using delegates: ScopeType => Seq[ScopeType]): Settings =
+    Settings0(scopes, attributeKeys, data, delegates)
+
   def asTransform(s: Settings): [A] => ScopedKey[A] => A =
     [A] => (sk: ScopedKey[A]) => getValue(s, sk)
 
@@ -185,7 +207,10 @@ trait Init:
   def asFunction[A](s: Settings): ScopedKey[A] => A = k => getValue(s, k)
 
   def mapScope(f: ScopeType => ScopeType): MapScoped =
-    [a] => (k: ScopedKey[a]) => k.copy(scope = f(k.scope))
+    [a] =>
+      (k: ScopedKey[a]) =>
+        val s = f(k.scope)
+        if s.asInstanceOf[AnyRef] eq k.scope.asInstanceOf[AnyRef] then k else k.copy(scope = s)
 
   private def applyDefaults(ss: Seq[Setting[?]]): Seq[Setting[?]] =
     val result = new java.util.LinkedHashSet[Setting[?]]
@@ -204,14 +229,15 @@ trait Init:
       display: Show[ScopedKey[?]]
   ): CompiledMap =
     val initDefaults = applyDefaults(init)
+    val cachedDelegates = mkDelegates(delegates)
     // inject derived settings into scopes where their dependencies are directly defined
     // and prepend per-scope settings
-    val derived = deriveAndLocal(initDefaults, mkDelegates(delegates))
+    val derived = deriveAndLocal(initDefaults, cachedDelegates)
     // group by ScopeType/Key, dropping dead initializations
     val sMap: ScopedMap = grouped(derived)
     // delegate references to undefined values according to 'delegates'
     val dMap: ScopedMap =
-      if actual then delegate(sMap)(using delegates, display) else sMap
+      if actual then delegate(sMap)(using s => cachedDelegates(s).seq, display) else sMap
     // merge Seq[Setting[_]] into Compiled
     compile(dMap)
 
@@ -450,23 +476,23 @@ trait Init:
    *  (about 3.5 seconds before compared to about 1.5 seconds after)
    */
   private trait Delegates:
+    def seq: Seq[ScopeType]
     def contains(s: ScopeType): Boolean
     def exists(f: ScopeType => Boolean): Boolean
   end Delegates
 
   private def mkDelegates(delegates: ScopeType => Seq[ScopeType]): ScopeType => Delegates =
+    def build(s0: ScopeType): Delegates =
+      val delegatesSeq = delegates(s0)
+      new Delegates:
+        private lazy val set = delegatesSeq.toSet
+        override def seq: Seq[ScopeType] = delegatesSeq
+        override def contains(s: ScopeType): Boolean = set.contains(s)
+        override def exists(f: ScopeType => Boolean): Boolean = delegatesSeq.exists(f)
     val delegateMap = new java.util.concurrent.ConcurrentHashMap[ScopeType, Delegates]
     s =>
-      delegateMap.get(s) match
-        case null =>
-          val seq = delegates(s)
-          val set = seq.toSet
-          val d = new Delegates:
-            override def contains(s: ScopeType): Boolean = set.contains(s)
-            override def exists(f: ScopeType => Boolean): Boolean = seq.exists(f)
-          delegateMap.put(s, d)
-          d
-        case d => d
+      if s == null then build(s)
+      else delegateMap.computeIfAbsent(s, build)
 
   /**
    * Intersects two scopes, returning the more specific one if they intersect, or None otherwise.

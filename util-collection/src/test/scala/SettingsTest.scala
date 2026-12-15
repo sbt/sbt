@@ -34,6 +34,14 @@ object SettingsTest extends Properties:
       "a DerivedSetting in a global scope is scoped under each project, allowing safe +=",
       propDerivedSettingsScope
     ),
+    example(
+      "ScopedKey equality and hashCode stay consistent and evaluate excludes local keys",
+      testScopedKeyAndLocalExclusion
+    ),
+    example(
+      "compiled caches delegate expansion per scope across derivation and delegation",
+      testCompiledCachesDelegates
+    ),
   )
 
   val expectedValues: List[Option[Int]] =
@@ -147,6 +155,59 @@ object SettingsTest extends Properties:
         checkKey(globalDerivedKey, None, ev) ::
           projectDerivedKeys.toList.map(pk => checkKey(pk, Some(1), ev))
       )
+
+  def testScopedKeyAndLocalExclusion: Result =
+    val key1 = AttributeKey[Int]("same")
+    val key2 = AttributeKey[Int]("same")
+    val otherKey = AttributeKey[Int]("other")
+    val localKey = AttributeKey.local[Int]
+    val sk1 = ScopedKey(Scope(1), key1)
+    val sk2 = ScopedKey(Scope(1), key2)
+    val skDiffScope = ScopedKey(Scope(2), key1)
+    val skDiffKey = ScopedKey(Scope(1), otherKey)
+    val skLocal = ScopedKey(Scope(1), localKey)
+    val ev = evaluate(
+      Seq(
+        setting(skLocal, value(41)),
+        setting(sk1, skLocal(_ + 1)),
+      )
+    )
+    Result.all(
+      List(
+        (sk1 ==== sk2).log("equal ScopedKeys"),
+        (sk1.hashCode ==== sk2.hashCode).log("equal hashCodes"),
+        Result.assert(sk1 != skDiffScope).log("different scope"),
+        Result.assert(sk1 != skDiffKey).log("different key"),
+        checkKey(sk1, Some(42), ev),
+        Result.assert(!ev.contains(skLocal)).log("local key excluded from data"),
+        Result.assert(!ev.attributeKeys.contains(localKey)).log("local key excluded from keys"),
+        (ev.scopes ==== Set(Scope(1))).log("scopes populated"),
+      )
+    )
+  end testScopedKeyAndLocalExclusion
+
+  def testCompiledCachesDelegates: Result =
+    val calls = new java.util.concurrent.ConcurrentHashMap[Scope, Int]()
+    val countingDelegates: Scope => Seq[Scope] = s =>
+      calls.merge(s, 1, _ + _)
+      delegates(s)
+    val k1 = AttributeKey[Int]("k1")
+    val k2 = AttributeKey[Int]("k2")
+    val k3 = AttributeKey[Int]("k3")
+    val k4 = AttributeKey[Int]("k4")
+    val s0 = Scope(0)
+    val s1 = Scope(1, 1)
+    val settings: Seq[Setting[?]] = Seq(
+      setting(ScopedKey(s0, k1), value(1)),
+      derive(setting(ScopedKey(s0, k4), ScopedKey(s0, k2)(_ + 10))),
+      setting(ScopedKey(s1, k2), ScopedKey(s1, k1)(_ + 1)),
+      setting(ScopedKey(s1, k3), ScopedKey(s1, k1)(_ + 2)),
+    )
+    val _ = compiled(settings)(using countingDelegates, scopeLocal, showFullKey)
+    Result
+      .assert(calls.getOrDefault(s1, 0) == 1)
+      .log(s"expected 1 call for $s1, got ${calls.get(s1)}")
+  end testCompiledCachesDelegates
 
   def singleIntTest(i: Initialize[Int], expected: Int): Result =
     checkKey(chk, Some(expected), evaluate(setting(chk, i) :: Nil))
