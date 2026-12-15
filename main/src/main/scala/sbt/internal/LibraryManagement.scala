@@ -140,10 +140,18 @@ private[sbt] object LibraryManagement:
               (false, resolved)
           if isCached then markAsCached(report) else report
         catch
-          case r: ResolveException
-              if r.failed.exists(isMissingScalaLib) &&
-                module.scalaModuleInfo.exists(_.scalaBinaryVersion == "2.13") =>
-            informSandwich()
+          case r: ResolveException if r.failed.exists(isMissingScalaLib) =>
+            module.scalaModuleInfo match
+              case Some(info) if info.scalaBinaryVersion == "2.13" => informSandwich()
+              case Some(info) if info.scalaBinaryVersion == "3"    =>
+                r.failed
+                  .find(m =>
+                    isMissingScalaLib(m) &&
+                      scala3VersionMismatchWarning(info.scalaFullVersion, m.revision).nonEmpty
+                  )
+                  .flatMap(m => scala3VersionMismatchWarning(info.scalaFullVersion, m.revision))
+                  .foreach(_.linesIterator.foreach(log.warn(_)))
+              case _ => ()
             throw r
           case t: (NullPointerException | OutOfMemoryError) =>
             val resolvedAgain = resolve
@@ -189,6 +197,25 @@ private[sbt] object LibraryManagement:
     val transitiveStamps = transitiveUpdates.flatMap(_.stats.stamp).toVector
     handler((extraInputHash, settings, withoutClock, transitiveStamps))
   end cachedUpdate
+
+  private[sbt] def scala3VersionMismatchWarning(
+      projectVersion: String,
+      dependencyVersion: String
+  ): Option[String] =
+    (
+      CrossVersion.partialVersion(projectVersion),
+      CrossVersion.partialVersion(dependencyVersion)
+    ) match
+      case (Some((3, projectMinor)), Some((3, dependencyMinor)))
+          if dependencyMinor > projectMinor =>
+        Some(
+          s"""Scala dependency resolution failed because this project uses Scala $projectVersion but a dependency requires Scala $dependencyVersion.
+             |Scala 3 binary compatibility is backward-only across minor versions.
+             |A library built with Scala $dependencyVersion cannot be used by a project using Scala $projectVersion.
+             |Upgrade scalaVersion to at least $dependencyVersion, or use a dependency built with Scala $projectVersion or earlier.
+             |Run `evicted` to find which dependency brings in the newer Scala library.""".stripMargin
+        )
+      case _ => None
 
   private def fileUptodate(file0: String, stamps: Map[String, Long], log: Logger): Boolean =
     val file = File(file0)
