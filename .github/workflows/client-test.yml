@@ -141,6 +141,7 @@ jobs:
       if: ${{ runner.os == 'Windows' }}
       shell: bash
       run: |
+        sbt --server "serverTestProj/testOnly testpkg.ClientBootTimeoutTest"
         # test launcher script
         echo build using JDK 17 test using JDK 17 and JDK 25
         launcher-package/bin/coursier.bat resolve
