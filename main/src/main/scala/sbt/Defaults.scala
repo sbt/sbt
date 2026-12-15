@@ -1517,16 +1517,16 @@ object Defaults extends BuildCommon with DefExtra:
         .getOrElse(SysProp.cacheTestResult)
       val st = state.value
       given display: Show[ScopedKey[?]] = Project.showContextKey(st)
+      val (resolvedFilters, lookupSession) =
+        IncrementalTest.withCacheLookupSession(cacheTestResult)(
+          filter(
+            selected ++ (if frameworkOptions.nonEmpty then Seq("--") ++ frameworkOptions
+                         else Nil)
+          )
+        )
       val modifiedOpts =
         Tests.ExplicitlyRequestedNames(selected) +:
-          Tests.Filters(
-            IncrementalTest.withCacheTestResult(cacheTestResult)(
-              filter(
-                selected ++ (if frameworkOptions.nonEmpty then Seq("--") ++ frameworkOptions
-                             else Nil)
-              )
-            )
-          ) +:
+          Tests.Filters(resolvedFilters) +:
           Tests.Argument(frameworkOptions*) +: config.options
       modifiedOpts.foreach: opt =>
         opt match
@@ -1567,7 +1567,7 @@ object Defaults extends BuildCommon with DefExtra:
       (Def
         .value[Task[Tests.Output]] { output })
         .map: out =>
-          val cached = IncrementalTest.cachedTestNames(
+          val (cached, cachedHits) = IncrementalTest.cachedTestResults(
             digests,
             cacheConfig,
             scopedStr,
@@ -1575,8 +1575,16 @@ object Defaults extends BuildCommon with DefExtra:
             selected,
             frameworkOptions,
             cacheTestResult,
+            lookupSession.reuse(digests, cacheConfig, frameworkOptions),
           )
-          statusReporters.foreach(_.restoreReports(cached))
+          IncrementalTest.restoreCachedReports(
+            statusReporters,
+            digests,
+            cached,
+            cachedHits,
+            cacheConfig,
+            frameworkOptions,
+          )
           TestSummary.append(taskName, out, cached, adhocOptions.toVector)
           try
             trl.run(s.log, out, taskName, cached)
