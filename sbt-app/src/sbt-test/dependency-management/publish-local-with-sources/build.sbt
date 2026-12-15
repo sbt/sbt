@@ -14,7 +14,7 @@ val a1 = project
 val a2 = project
   .settings(
     resolvers += myLocalResolver,
-    libraryDependencies += ("com.example" %% "a1" % "0.1.0-SNAPSHOT").withSources(),
+    libraryDependencies += ("com.example" %% "a1" % "0.1.0-SNAPSHOT").withSources().withJavadoc(),
   )
 
 scalaVersion := "3.9.0"
