@@ -17,8 +17,9 @@ libraryDependencies += "org.scala-lang" % "scala-actors" % "2.11.12"
 lazy val check = taskKey[Unit]("Runs the check")
 
 check := Def.uncached {
-  val lastLog = BuiltinCommands.lastLogFile(state.value)
-  val last = IO read lastLog.get
+  val _ = update.value
+  val updateLog = (update / streams).value.cacheDirectory / "out"
+  val last = IO read updateLog
   def containsWarn1 = last.contains("Binary version (1.1.0) for dependency org.scala-lang#scala-actors-migration_2.11;1.1.0")
   def containsWarn2 = last.contains("Binary version (0.9.1) for dependency org.scala-lang#scala-pickling_2.11;0.9.1")
   def containsWarn3 = last.contains("differs from Scala binary version in project (2.11).")

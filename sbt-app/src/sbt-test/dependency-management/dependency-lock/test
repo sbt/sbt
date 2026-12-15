@@ -8,6 +8,13 @@ $ exists deps.lock
 # Check that lock file is valid (passes silently)
 > dependencyLockCheck
 
+# update after cleaning build outputs must preserve the generated lock file
+$ copy-file deps.lock deps.lock.backup
+$ delete target project/target
+> update
+$ must-mirror deps.lock.backup deps.lock
+> dependencyLockCheck
+
 # Modify dependencies and verify lock becomes stale
 $ copy-file build.sbt build.sbt.backup
 $ copy-file changes/build-modified.sbt build.sbt
