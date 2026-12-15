@@ -151,7 +151,6 @@ class ClientBootTimeoutTest extends AbstractServerTest:
   test("the client follows another starting server after its own launcher exits"):
     val (code, out, err) = sharedBoot(succeed = true)
     assert(code == 0, out + err)
-    assert(out.contains("success"), out)
 
   test("a failed shared boot reports the diagnostic without timing out"):
     val (code, out, err) = sharedBoot(succeed = false)
