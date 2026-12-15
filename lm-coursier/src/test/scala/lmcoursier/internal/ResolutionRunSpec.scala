@@ -86,4 +86,21 @@ class ResolutionRunSpec extends AnyFunSuite with Matchers:
       assert(
         ResolutionRun.mavenSettingsMirrors(EnvValues(Some("false"), None), mavenHome, unset).isEmpty
       )
+
+  test("Coursier mirror.properties are still used"):
+    IO.withTemporaryDirectory: dir =>
+      val config = new File(dir, "mirror.properties")
+      IO.write(
+        config,
+        """central.from=https://repo1.maven.org/maven2
+          |central.to=https://mirror.example.com/maven
+          |central.type=maven
+          |""".stripMargin
+      )
+      val mirrors = ResolutionRun.coursierMirrors(
+        EnvValues(None, Some(config.getAbsolutePath)),
+        unset,
+        unset
+      )
+      assert(mirrors.exists(_.toString.contains("mirror.example.com/maven")))
 end ResolutionRunSpec

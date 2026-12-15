@@ -28,10 +28,9 @@ object ResolutionRun:
    * See https://github.com/sbt/sbt/issues/9821
    */
   lazy val defaultMirrors: Seq[Mirror] =
-    CoursierEnv.defaultMirrors(
+    coursierMirrors(
       CoursierEnv.mirrors.read(),
       CoursierEnv.mirrorsExtra.read(),
-      CoursierEnv.scalaCliConfig.read(),
       CacheEnv.configDir.read()
     ) ++
       mavenSettingsMirrors(
@@ -39,6 +38,13 @@ object ResolutionRun:
         CoursierEnv.mavenHome.read(),
         CoursierEnv.mavenHomeFallback.read()
       )
+
+  private[lmcoursier] def coursierMirrors(
+      mirrors: EnvValues,
+      mirrorsExtra: EnvValues,
+      configDir: EnvValues
+  ): Seq[Mirror] =
+    CoursierEnv.defaultMirrors(mirrors, mirrorsExtra, EnvValues(None, None), configDir)
 
   private[lmcoursier] def mavenSettingsMirrors(
       mavenSettings: EnvValues,
@@ -121,6 +127,7 @@ object ResolutionRun:
     val resolveTask: Resolve[Task] =
       Resolve()
         .copy(
+          confFiles = Nil,
           // re-using various caches from a resolution of a configuration we extend
           initialResolution = startingResolutionOpt,
           dependencies = params.dependencies.collect {
