@@ -12,3 +12,12 @@
 # only in plugin builds
 > set sbtPlugin := false
 > checkNoSbtResolvers
+
+# externalResolvers excludes Central, but sbtResolvers remains a separate source for plugin builds
+> set sbtPlugin := true
+> set externalResolvers := Resolver.combineDefaultResolvers(Vector.empty, mavenCentral = false)
+> checkExternalResolverOverride
+
+# override sbtResolvers to use the company repository for plugin dependencies
+> set sbtResolvers := Vector("company" at "https://example.invalid/maven")
+> checkSbtResolverOverride
