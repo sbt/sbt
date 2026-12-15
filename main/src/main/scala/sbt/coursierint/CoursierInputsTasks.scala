@@ -133,15 +133,16 @@ object CoursierInputsTasks:
     val log = streams.value.log
     val creds = sbt.Keys.allCredentials.value
       .flatMap {
-        case dc: IvyCredentials.DirectCredentials => List(dc)
-        case fc: IvyCredentials.FileCredentials   =>
-          sbt.librarymanagement.CredentialUtils.loadCredentials(fc.path) match
+        case dc: IvyCredentials.DirectCredentials =>
+          List((dc, LMCoursier.isPreemptiveCredential(dc)))
+        case fc: IvyCredentials.FileCredentials =>
+          sbt.librarymanagement.CredentialUtils.loadCredentialsWithOptions(fc.path) match
             case Left(err) =>
               log.warn(s"$err, ignoring it")
               Nil
-            case Right(dc) => List(dc)
+            case Right(loaded) => List((loaded.credentials, loaded.preemptive))
       }
-      .map { c =>
+      .map { (c, preemptive) =>
         DirectCredentials()
           .withHost(c.host)
           .withUsername(c.userName)
@@ -149,6 +150,7 @@ object CoursierInputsTasks:
           .withRealm(Option(c.realm).filter(_.nonEmpty))
           .withHttpsOnly(false)
           .withMatchHost(true)
+          .withPreemptive(preemptive)
       }
     creds ++ csrExtraCredentials.value
   }
