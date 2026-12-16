@@ -158,7 +158,15 @@ object FromSbt:
         module.explicitArtifacts
           .map { a =>
             Publication(
-              name = a.name,
+              name = sbtCrossName(
+                a.name,
+                module.crossVersion,
+                module.platformOpt,
+                scalaVersion,
+                scalaBinaryVersion,
+                optionalCrossVer,
+                projectPlatform
+              ),
               `type` = Type(a.`type`),
               ext = Extension(a.extension),
               classifier = a.classifier.fold(Classifier(""))(Classifier(_))
