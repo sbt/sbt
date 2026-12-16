@@ -2,6 +2,8 @@ lazy val checkBuildOrder = taskKey[Unit]("")
 lazy val checkDefaultOrder = taskKey[Unit]("")
 lazy val checkSbtResolversFirst = taskKey[Unit]("")
 lazy val checkNoSbtResolvers = taskKey[Unit]("")
+lazy val checkExternalResolverOverride = taskKey[Unit]("")
+lazy val checkSbtResolverOverride = taskKey[Unit]("")
 
 def names(resolvers: Seq[Resolver]): Seq[String] =
   resolvers.map(_.name).filterNot(_ == "inter-project")
@@ -32,5 +34,13 @@ lazy val root = (project in file("."))
     checkNoSbtResolvers := Def.uncached {
       val actual = names(fullResolvers.value)
       assert(actual == Seq("local"), actual)
+    },
+    checkExternalResolverOverride := Def.uncached {
+      val actual = names(fullResolvers.value)
+      assert(actual == Seq("public", "local"), actual)
+    },
+    checkSbtResolverOverride := Def.uncached {
+      val actual = names(fullResolvers.value)
+      assert(actual == Seq("company", "local"), actual)
     },
   )
