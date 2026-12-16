@@ -209,10 +209,16 @@ private[sbt] object LibraryManagement:
       case (Some((3, projectMinor)), Some((3, dependencyMinor)))
           if dependencyMinor > projectMinor =>
         Some(
-          s"""Scala dependency resolution failed because this project uses Scala $projectVersion but a dependency requires Scala $dependencyVersion.
+          s"""[sbt-6694] Scala 3 minor-version incompatibility
+             |
+             |Scala dependency resolution failed because this project uses Scala $projectVersion but a dependency requires Scala $dependencyVersion.
              |Scala 3 binary compatibility is backward-only across minor versions.
+             |See https://docs.scala-lang.org/overviews/core/binary-compatibility-of-scala-releases.html for details.
+             |
              |A library built with Scala $dependencyVersion cannot be used by a project using Scala $projectVersion.
-             |Upgrade scalaVersion to at least $dependencyVersion, or use a dependency built with Scala $projectVersion or earlier.
+             |To fix this, either
+             |  - Upgrade scalaVersion to at least $dependencyVersion, or
+             |  - Use a dependency built with Scala $projectVersion or earlier.
              |Run `evicted` to find which dependency brings in the newer Scala library.""".stripMargin
         )
       case _ => None

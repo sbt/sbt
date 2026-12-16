@@ -14,7 +14,14 @@ object Scala3VersionMismatchSpec extends verify.BasicTestSuite:
     val warning = LibraryManagement.scala3VersionMismatchWarning("3.7.4", "3.8.2").getOrElse("")
     assert(warning.contains("this project uses Scala 3.7.4 but a dependency requires Scala 3.8.2"))
     assert(warning.contains("Scala 3 binary compatibility is backward-only across minor versions."))
+    assert(warning.startsWith("[sbt-6694] Scala 3 minor-version incompatibility\n\n"))
+    assert(
+      warning.contains(
+        "https://docs.scala-lang.org/overviews/core/binary-compatibility-of-scala-releases.html"
+      )
+    )
     assert(warning.contains("Upgrade scalaVersion to at least 3.8.2"))
+    assert(warning.contains("To fix this, either\n  - Upgrade scalaVersion"))
     assert(
       warning.contains("Run `evicted` to find which dependency brings in the newer Scala library.")
     )
