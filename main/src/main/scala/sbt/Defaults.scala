@@ -1164,7 +1164,7 @@ object Defaults extends BuildCommon with DefExtra:
       fgRun := runTask(fullClasspath, (run / mainClass), (run / runner)).evaluated,
       fgRunMain := runMainTask(fullClasspath, (run / runner)).evaluated,
       copyResources := copyResourcesTask.value,
-    ) ++ RunUtil.configTasks(This) ++ inTask(run)(
+    ) ++ RunUtil.configTasks(This, exportedProductJars) ++ inTask(run)(
       runnerSettings ++ newRunnerSettings
     ) ++ compileIncrementalTaskSettings
 
@@ -2826,7 +2826,9 @@ object Defaults extends BuildCommon with DefExtra:
       BuildServerProtocol.configSettings
 
   lazy val compileSettings: Seq[Setting[?]] =
-    configSettings ++ RunUtil.configTasks(Select(Runtime)) ++ Classpaths.addUnmanagedLibrary
+    configSettings ++
+      RunUtil.configTasks(Select(Runtime), exportedProductJarsVersioned) ++
+      Classpaths.addUnmanagedLibrary
 
   lazy val testSettings: Seq[Setting[?]] = configSettings ++ testTasks
 

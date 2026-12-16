@@ -1,6 +1,12 @@
 > checkPluginData
 > app/checkClasspaths
 > app/run
+> app/runMain example.main
+
+# the forked run must also see app's own JAR only once
+> set app / run / fork := true
+> app/run
+> set app / run / fork := false
 
 # bumping foo's version must not change which task backs each classpath:
 # Compile still packageInternal (version-free), Runtime still packageBin (versioned)
