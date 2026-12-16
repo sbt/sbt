@@ -45,6 +45,30 @@ class ResolutionRunSpec extends AnyFunSuite with Matchers:
 
   private val unset = EnvValues(None, None)
 
+  private def withDefaultScalaCliConfig(f: (File, File) => Unit): Unit =
+    val pathsClass = Class.forName("coursier.paths.CoursierPaths")
+    val fields = Seq("scalaCliDirectories0", "scalaConfigFile0").map { name =>
+      val field = pathsClass.getDeclaredField(name)
+      field.setAccessible(true)
+      field -> field.get(null)
+    }
+    val userHome = System.getProperty("user.home")
+    IO.withTemporaryDirectory: dir =>
+      try
+        System.setProperty("user.home", dir.getAbsolutePath)
+        fields.foreach { case (field, _) => field.set(null, null) }
+        val configFile = coursier.paths.CoursierPaths
+          .scalaConfigFile(null, null)
+          .toAbsolutePath
+          .normalize()
+        IO.createDirectory(configFile.getParent.toFile)
+        f(configFile.toFile, new File(dir, "coursier"))
+      finally
+        fields.foreach { case (field, value) => field.set(null, value) }
+        if userHome == null then System.clearProperty("user.home")
+        else System.setProperty("user.home", userHome)
+  end withDefaultScalaCliConfig
+
   private def withMirrorOfAll(f: File => Unit): Unit =
     IO.withTemporaryDirectory: dir =>
       IO.write(
@@ -103,4 +127,15 @@ class ResolutionRunSpec extends AnyFunSuite with Matchers:
         unset
       )
       assert(mirrors.exists(_.toString.contains("mirror.example.com/maven")))
+
+  test("Scala CLI mirrors from the default config file are ignored"):
+    withDefaultScalaCliConfig: (configFile, coursierConfigDir) =>
+      IO.write(configFile, """{"repositories":{"mirrors":["https://127.0.0.1:1=*"]}}""")
+      val configDir = EnvValues(Some(coursierConfigDir.getAbsolutePath), None)
+      assert(
+        CoursierEnv
+          .defaultMirrors(unset, unset, unset, configDir)
+          .exists(_.toString.contains("127.0.0.1:1"))
+      )
+      assert(ResolutionRun.coursierMirrors(unset, unset, configDir).isEmpty)
 end ResolutionRunSpec
