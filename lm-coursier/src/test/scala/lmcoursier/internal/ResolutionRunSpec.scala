@@ -1,11 +1,15 @@
 package lmcoursier.internal
 
 import coursier.CoursierEnv
-import coursier.core.{ Module, ModuleName, Organization, Resolution }
+import coursier.core.{ Module, ModuleName, Organization, Repository, Resolution }
 import coursier.error.ResolutionError.CantDownloadModule
+import coursier.maven.SbtMavenRepository
+import coursier.params.Mirror
 import coursier.util.EnvValues
 import coursier.version.VersionConstraint
 import sbt.io.IO
+import sbt.librarymanagement.{ MavenRepository, Resolver }
+import sbt.util.Logger
 import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
@@ -85,5 +89,46 @@ class ResolutionRunSpec extends AnyFunSuite with Matchers:
       )
       assert(
         ResolutionRun.mavenSettingsMirrors(EnvValues(Some("false"), None), mavenHome, unset).isEmpty
+      )
+
+  private def sbtRepository(resolver: Resolver): Repository =
+    Resolvers
+      .repository(resolver, Map.empty, Logger.Null, None, Nil)
+      .getOrElse(sys.error(s"Can't convert $resolver"))
+
+  private def roots(repositories: Seq[Repository]): Seq[String] =
+    repositories.collect:
+      case m: SbtMavenRepository => m.root
+
+  private val gcsRoot = "https://maven-central.storage-download.googleapis.com/maven2"
+  private val centralRoot = "https://repo1.maven.org/maven2"
+
+  test("the preferred Maven Central mirror is tried before Maven Central"):
+    val central = sbtRepository(Resolver.DefaultMavenRepository)
+    val other = sbtRepository(MavenRepository("other", "https://repo.example.com/maven2/"))
+    val mirrors = CoursierEnv.preferredCentralMirrors(EnvValues(Some("gcs"), None))
+    val repositories = Mirror.replace(Seq(central, other), mirrors)
+    assert(roots(repositories) == Seq(gcsRoot, centralRoot, "https://repo.example.com/maven2"))
+    assert(repositories.drop(1) == Seq(central, other))
+
+  test("default mirrors include the preferred Maven Central mirror after the other mirrors"):
+    withMirrorOfAll: dir =>
+      def defaults(mavenSettings: EnvValues) =
+        ResolutionRun.mirrorsFrom(
+          EnvValues(Some(new File(dir, "mirror.properties").getAbsolutePath), None),
+          unset,
+          EnvValues(Some(new File(dir, "config.json").getAbsolutePath), None),
+          EnvValues(Some(dir.getAbsolutePath), None),
+          mavenSettings,
+          unset,
+          unset,
+          EnvValues(Some("gcs"), None)
+        )
+      val central = Seq(sbtRepository(Resolver.DefaultMavenRepository))
+      assert(roots(Mirror.replace(central, defaults(unset))) == Seq(gcsRoot, centralRoot))
+      val settings = EnvValues(Some(new File(dir, "settings.xml").getAbsolutePath), None)
+      assert(
+        roots(Mirror.replace(central, defaults(settings))) ==
+          Seq("https://nexus.example.com/repository/maven-public")
       )
 end ResolutionRunSpec
