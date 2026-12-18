@@ -10,6 +10,7 @@ import org.scalatest.funsuite.AnyFunSuite
 import org.scalatest.matchers.should.Matchers
 
 import java.io.File
+import java.nio.file.Files
 
 class ResolutionRunSpec extends AnyFunSuite with Matchers:
 
@@ -61,8 +62,15 @@ class ResolutionRunSpec extends AnyFunSuite with Matchers:
           .scalaConfigFile(null, null)
           .toAbsolutePath
           .normalize()
-        IO.createDirectory(configFile.getParent.toFile)
-        f(configFile.toFile, new File(dir, "coursier"))
+        val originalConfig =
+          if Files.exists(configFile) then Some(Files.readAllBytes(configFile)) else None
+        try
+          IO.createDirectory(configFile.getParent.toFile)
+          f(configFile.toFile, new File(dir, "coursier"))
+        finally
+          originalConfig match
+            case Some(contents) => Files.write(configFile, contents)
+            case None           => Files.deleteIfExists(configFile)
       finally
         fields.foreach { case (field, value) => field.set(null, value) }
         if userHome == null then System.clearProperty("user.home")
