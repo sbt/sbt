@@ -714,7 +714,11 @@ class NetworkClient(
         try
           val buffer = mutable.ArrayBuffer.empty[Byte]
           while readThreadAlive.get do
-            if socket.isEmpty then socket = bootSocketOpt(bootSocketName, namedPipeName)
+            if socket.isEmpty then
+              val launcherFailed =
+                Properties.isWin && process.exists(p => !p.isAlive && p.exitValue != 2)
+              socket = bootSocketOpt(bootSocketName, namedPipeName)
+              if launcherFailed && socket.isEmpty then readThreadAlive.set(false)
             socket.foreach { s =>
               try
                 s.getInputStream.read match
@@ -777,7 +781,8 @@ class NetworkClient(
        * even if it is actually dead.
        */
       val existsValidProcess =
-        process.fold(readThreadAlive.get)(p => p.isAlive || (Properties.isWin || p.exitValue == 2))
+        process.fold(readThreadAlive.get): p =>
+          p.isAlive || (if Properties.isWin then readThreadAlive.get else p.exitValue == 2)
       if !portfile.exists && !stop && existsValidProcess && !connectDeadline.isOverdue() then
         blockUntilStart()
       else
