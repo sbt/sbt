@@ -91,6 +91,30 @@ final class FromSbtPlatformSpec extends AnyPropSpec with Matchers:
     module.name.value should not contain "native0.5"
   }
 
+  property("explicit artifact publications should use the crossed artifact name") {
+    val dependency = ModuleID("com.example", "foo", "1.0.0")
+      .withCrossVersion(Binary())
+      .withSources()
+      .withJavadoc()
+
+    val publications = FromSbt
+      .dependencies(
+        dependency,
+        scalaVersion = "3.9.0",
+        scalaBinaryVersion = "3",
+      )
+      .map { (_, dep) => (dep.publication.name, dep.publication.classifier.value) }
+      .toSet
+
+    assert(
+      publications == Set(
+        "foo_3" -> "",
+        "foo_3" -> "sources",
+        "foo_3" -> "javadoc",
+      )
+    )
+  }
+
   property("no platform when both are None") {
     val dep = ModuleID("com.example", "qux", "1.0.0")
       .withCrossVersion(Binary())

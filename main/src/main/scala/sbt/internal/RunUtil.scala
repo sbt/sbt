@@ -79,29 +79,33 @@ object RunUtil:
       modifiedRun.run(mainClass, cp.files, appArgs, log).get
     }
 
-  def configTasks(c: ScopeAxis[ConfigKey]): Seq[Setting[?]] = Seq(
+  // products must be the self JAR that c's fullClasspathAsJars holds, or copyClasspath keeps both
+  def configTasks(
+      c: ScopeAxis[ConfigKey],
+      products: Initialize[Task[Classpath]]
+  ): Seq[Setting[?]] = Seq(
     bgRunMain := bgRunMainTask(
-      exportedProductJars,
+      products,
       This / c / This / fullClasspathAsJars,
       bgRunMain / bgCopyClasspath,
       run / runner
     ).evaluated,
     // note that we use the same runner and mainClass as plain run
     bgRun := bgRunTask(
-      exportedProductJars,
+      products,
       This / c / This / fullClasspathAsJars,
       run / mainClass,
       bgRun / bgCopyClasspath,
       run / runner
     ).evaluated,
     runMain := defaultRunMainTask(
-      exportedProductJars,
+      products,
       This / c / This / fullClasspathAsJars,
       run / runner,
       runMain / clientSide
     ).evaluated,
     run := defaultRunTask(
-      exportedProductJars,
+      products,
       This / c / This / fullClasspathAsJars,
       run / mainClass,
       run / runner,

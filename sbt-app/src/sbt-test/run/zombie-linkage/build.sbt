@@ -1,3 +1,6 @@
+lazy val lib = project
+lazy val root = (project in file(".")).dependsOn(lib)
+
 lazy val check = taskKey[Unit]("")
 
 check := Def.uncached {
