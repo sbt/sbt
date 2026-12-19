@@ -193,13 +193,50 @@ class CoursierDependencyResolution(
 
     val authenticationByRepositoryId = conf.authenticationByRepositoryId.toMap
 
+    def preemptiveAuthentication(resolver: Resolver): Option[coursier.core.Authentication] =
+      def originOf(url: String): Option[URI] =
+        val schemeEnd = url.indexOf("://")
+        if schemeEnd < 0 then None
+        else
+          val pathStart = url.indexOf('/', schemeEnd + 3)
+          val authority = if pathStart < 0 then url else url.take(pathStart)
+          Try(URI.create(authority)).toOption.flatMap { uri =>
+            Option(uri.getHost).map(_ => uri)
+          }
+
+      val location = resolver match
+        case m: MavenRepository => originOf(m.root)
+        case u: URLRepository   =>
+          for
+            artifact <- u.patterns.artifactPatterns.headOption.flatMap(originOf)
+            metadata <- u.patterns.ivyPatterns.headOption.flatMap(originOf)
+            if artifact == metadata
+          yield artifact
+        case _ => None
+
+      location.flatMap { origin =>
+        conf.credentials.collect {
+          case d: lmcoursier.credentials.DirectCredentials
+              if d.preemptive && origin.getHost.equalsIgnoreCase(d.host) &&
+                (origin.getScheme.equalsIgnoreCase("https") ||
+                  (!d.httpsOnly && origin.getScheme.equalsIgnoreCase("http"))) =>
+            d
+        } match
+          case Seq(credentials) => Some(ToCoursier.preemptiveAuthentication(credentials))
+          case _                => None
+      }
+    end preemptiveAuthentication
+
     val mainRepositories = conf.resolvers
       .flatMap { resolver =>
         Resolvers.repository(
           resolver,
           ivyProperties,
           log,
-          authenticationByRepositoryId.get(resolver.name).map(ToCoursier.authentication),
+          authenticationByRepositoryId
+            .get(resolver.name)
+            .map(ToCoursier.authentication)
+            .orElse(preemptiveAuthentication(resolver)),
           protocolHandlerClassLoader.toSeq,
         )
       }
