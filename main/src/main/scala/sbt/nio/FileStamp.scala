@@ -9,10 +9,10 @@
 package sbt.nio
 
 import java.io.{ File, IOException }
-import java.nio.file.{ Path, Paths }
+import java.nio.file.{ Files, NoSuchFileException, Path, Paths }
 import java.util.concurrent.ConcurrentHashMap
 
-import sbt.internal.inc.{ EmptyStamp, Stamper, Hash as IncHash, LastModified as IncLastModified }
+import sbt.internal.inc.{ EmptyStamp, FarmHash, Hash as IncHash, LastModified as IncLastModified }
 import sbt.io.IO
 import sbt.nio.file.FileAttributes
 import sbt.util.Digest
@@ -76,9 +76,11 @@ object FileStamp:
   private[sbt] def hash(string: String): Hash =
     new FileHashImpl(try sbt.internal.inc.Stamp.fromString(string)
     catch case _: Throwable => EmptyStamp)
-  private[sbt] def hash(path: Path): Option[Hash] = Stamper.forFarmHashP(path) match
-    case EmptyStamp => None
-    case s          => Some(new FileHashImpl(s))
+  private[sbt] def hash(path: Path): Option[Hash] =
+    try Some(new FileHashImpl(FarmHash.ofPath(path)))
+    catch
+      case _: NoSuchFileException                                             => None
+      case _: IOException if Files.isDirectory(path) || Files.notExists(path) => None
   private[sbt] def fromZincStamp(stamp: XStamp): Hash = new FileHashImpl(stamp)
   private[sbt] def lastModified(path: Path): Option[LastModified] =
     IO.getModifiedTimeOrZero(path.toFile) match
