@@ -263,7 +263,7 @@ private[sbt] object TemplateCommandUtil:
         val error = "Local template not found for: " + arguments.mkString(" ")
         throw new IllegalArgumentException(error)
 
-  private final val defaultScalaV = "3.3.9"
+  private final val defaultScalaV = "3.9.0"
   private def scalaToolkitTemplate(): Unit =
     val defaultScalaToolkitV = "0.9.2"
     val scalaV = ask("Scala version", defaultScalaV)
