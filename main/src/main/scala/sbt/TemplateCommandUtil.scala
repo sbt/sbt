@@ -263,7 +263,7 @@ private[sbt] object TemplateCommandUtil:
         val error = "Local template not found for: " + arguments.mkString(" ")
         throw new IllegalArgumentException(error)
 
-  private final val defaultScalaV = "3.3.8"
+  private final val defaultScalaV = "3.3.9"
   private def scalaToolkitTemplate(): Unit =
     val defaultScalaToolkitV = "0.9.2"
     val scalaV = ask("Scala version", defaultScalaV)
@@ -317,8 +317,8 @@ lazy val core = (projectMatrix in file("core"))
     IO.write(new File("build.sbt"), content)
 
     val pluginsContent = """
-addSbtPlugin("org.scala-js" % "sbt-scalajs" % "1.22.0")
-addSbtPlugin("org.scala-native" % "sbt-scala-native" % "0.5.12")
+addSbtPlugin("org.scala-js" % "sbt-scalajs" % "1.23.0")
+addSbtPlugin("org.scala-native" % "sbt-scala-native" % "0.5.13")
 """
     IO.write(new File("project/plugins.sbt"), pluginsContent)
     copyResource("ScalaMain.scala.txt", new File("core/src/main/scala/example/Main.scala"))
