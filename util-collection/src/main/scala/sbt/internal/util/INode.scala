@@ -11,6 +11,7 @@ package sbt.internal.util
 import java.lang.Runnable
 import java.util.concurrent.{ Executor, LinkedBlockingQueue, atomic }
 import atomic.{ AtomicBoolean, AtomicInteger }
+import scala.collection.mutable
 
 enum EvaluationState:
   case New
@@ -28,11 +29,16 @@ class EvaluateSettings[I <: Init](
   import EvaluationState.*
 
   private val complete = new LinkedBlockingQueue[Option[Throwable]]
-  private val static = PMap.empty[ScopedKey, INode]
+  private val static =
+    val m = new mutable.HashMap[ScopedKey[?], INode[?]]
+    m.sizeHint(compiledSettings.size)
+    m
   private val allScopes: Set[ScopeType] = compiledSettings.map(_.key.scope).toSet
 
   private def getStatic[A](key: ScopedKey[A]): INode[A] =
-    static.get(key).getOrElse { sys.error("Illegal reference to key " + key) }
+    static.get(key).asInstanceOf[Option[INode[A]]].getOrElse {
+      sys.error("Illegal reference to key " + key)
+    }
 
   private val transform: [A] => Initialize[A] => INode[A] = [A] =>
     (fa: Initialize[A]) =>
@@ -76,11 +82,17 @@ class EvaluateSettings[I <: Init](
     }
     getResults(using delegates)
 
-  private def getResults(using ScopeType => Seq[ScopeType]) =
-    static.toTypedSeq.foldLeft(empty) { case (ss, static.TPair(key, node)) =>
-      if key.key.isLocal then ss
-      else ss.set(key, node.get)
-    }
+  private def getResults(using delegates: ScopeType => Seq[ScopeType]): Settings =
+    val scopes = Set.newBuilder[ScopeType]
+    val attributeKeys = Set.newBuilder[AttributeKey[?]]
+    val data = Map.newBuilder[ScopedKey[?], Any]
+    data.sizeHint(static.size)
+    static.foreach: (key, node) =>
+      if !key.key.isLocal then
+        scopes += key.scope
+        attributeKeys += key.key
+        data += (key -> node.get)
+    makeSettings(scopes.result(), attributeKeys.result(), data.result())
 
   private lazy val getValue: [A] => INode[A] => A = [A] => (fa: INode[A]) => fa.get
 
@@ -116,11 +128,10 @@ class EvaluateSettings[I <: Init](
         keyString
 
     private def keyString =
-      static.toSeq
-        .flatMap { (key, value) =>
-          if value eq this then init.showFullKey.show(key) :: Nil else Nil
+      static.iterator
+        .collectFirst {
+          case (key, value) if value eq this => init.showFullKey.show(key)
         }
-        .headOption
         .getOrElse("non-static")
 
     final def get: A1 = synchronized {
