@@ -12,7 +12,7 @@ package internal
 import java.io.File
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{ Files, Path }
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.{ ConcurrentHashMap, ForkJoinPool }
 import Keys.{ fileConverter, fullClasspath, streams }
 import sbt.Def.Initialize
 import sbt.internal.inc.Analysis
@@ -24,8 +24,8 @@ import sbt.protocol.testing.TestResult
 import sbt.std.TaskExtra.*
 import sbt.util.{
   ActionCache,
+  ActionResult,
   BuildWideCacheConfiguration,
-  CacheLevelTag,
   Digest,
   DigestHasher,
   Logger,
@@ -35,15 +35,104 @@ import sbt.util.CacheImplicits
 import sbt.util.CacheImplicits.given
 import scala.collection.concurrent
 import scala.collection.mutable
+import scala.collection.parallel.CollectionConverters.*
+import scala.collection.parallel.ForkJoinTaskSupport
 import scala.util.DynamicVariable
 import scala.util.control.NonFatal
 import xsbti.{ FileConverter, HashedVirtualFileRef, VirtualFileRef }
 
 object IncrementalTest:
   private val cacheTestResultOverride = DynamicVariable[Option[Boolean]](None)
+  private val activeSession = DynamicVariable[Option[CacheLookupSession]](None)
+
+  private val lookupTaskSupport: ForkJoinTaskSupport =
+    ForkJoinTaskSupport(
+      new ForkJoinPool(math.min(32, math.max(8, Runtime.getRuntime().availableProcessors() * 4)))
+    )
+
+  private[sbt] final class CacheLookupSession:
+    @volatile private var recorded: Option[
+      (Map[String, Digest], BuildWideCacheConfiguration, Seq[String], Map[String, ActionResult])
+    ] = None
+
+    def record(
+        digests: Map[String, Digest],
+        config: BuildWideCacheConfiguration,
+        options: Seq[String],
+        hits: Map[String, ActionResult],
+    ): Unit =
+      recorded = Some((digests, config, options, hits))
+
+    def reuse(
+        digests: Map[String, Digest],
+        config: BuildWideCacheConfiguration,
+        options: Seq[String],
+    ): Option[Map[String, ActionResult]] =
+      recorded.collect:
+        case (d, c, opts, hits)
+            if ((d eq digests) || d == digests) && ActionCache.sameStores(c.store, config.store) &&
+              c.cacheVersion == config.cacheVersion && opts == options =>
+          hits
+  end CacheLookupSession
 
   private[sbt] def withCacheTestResult[A](enabled: Boolean)(f: => A): A =
     cacheTestResultOverride.withValue(Some(enabled))(f)
+
+  private[sbt] def withCacheLookupSession[A](enabled: Boolean)(f: => A): (A, CacheLookupSession) =
+    val session = new CacheLookupSession
+    val result =
+      cacheTestResultOverride.withValue(Some(enabled)):
+        activeSession.withValue(Some(session))(f)
+    (result, session)
+
+  private[sbt] def lookupCachedResults(
+      digests: Map[String, Digest],
+      config: BuildWideCacheConfiguration,
+      taskName: String,
+      candidateNames: Seq[String],
+      frameworkOptions: Seq[String],
+      cacheTestResult: Boolean,
+  ): Map[String, ActionResult] =
+    if !cacheTestResult || candidateNames.isEmpty || ActionCache.hasNoStore(config.store) ||
+      ActionCache.markScopePending(taskName)
+    then Map.empty
+    else
+      def lookupOne(name: String): Option[(String, ActionResult)] =
+        digests
+          .get(name)
+          .flatMap: ts =>
+            val input = cacheInput(ts, frameworkOptions)
+            val inputDigest = ActionCache.mkInput(input._1, input._2, input._3, config.cacheVersion)
+            ActionCache.findActionResult(inputDigest, config).toOption.map(name -> _)
+      if candidateNames.size == 1 then lookupOne(candidateNames.head).toMap
+      else
+        val par = candidateNames.par
+        par.tasksupport = lookupTaskSupport
+        par.flatMap(lookupOne).seq.toMap
+
+  private[sbt] def filterForArgs(
+      digests: Map[String, Digest],
+      config: BuildWideCacheConfiguration,
+      taskName: String,
+      args: Seq[String],
+  ): Seq[String => Boolean] =
+    val cacheTestResult = cacheTestResultOverride.value.getOrElse(SysProp.cacheTestResult)
+    val (pattern, options) =
+      args.indexOf("--") match
+        case idx if idx >= 0 =>
+          val (s1, s2) = args.splitAt(idx)
+          (s1, s2.drop(1))
+        case _ => (args, Nil)
+    val filters = selectedFilter(pattern)
+    val candidates =
+      if !cacheTestResult then Vector.empty
+      else digests.keysIterator.filter(name => filters.exists(_(name))).toVector
+    val hits =
+      lookupCachedResults(digests, config, taskName, candidates, options, cacheTestResult)
+    activeSession.value.foreach(_.record(digests, config, options, hits))
+    for filter <- filters
+    yield (test: String) => filter(test) && !hits.contains(test)
+  end filterForArgs
 
   def filterTask: Initialize[Task[Seq[String] => Seq[String => Boolean]]] =
     Def.task {
@@ -51,27 +140,7 @@ object IncrementalTest:
       val digests = (Keys.definedTestDigests).value
       val config = Def.cacheConfiguration.value
       val taskName = Def.resolvedScopedStr.value
-      def hasCachedSuccess(ts: Digest, options: Seq[String]): Boolean =
-        val input = cacheInput(ts, options)
-        ActionCache.exists(taskName, input._1, input._2, input._3, config)
-      def hasSucceeded(
-          className: String,
-          options: Seq[String],
-          cacheTestResult: Boolean
-      ): Boolean =
-        cacheTestResult && (digests.get(className) match
-          case None     => false
-          case Some(ts) => hasCachedSuccess(ts, options))
-      args =>
-        val cacheTestResult = cacheTestResultOverride.value.getOrElse(SysProp.cacheTestResult)
-        val (pattern, options) =
-          args.indexOf("--") match
-            case idx if idx >= 0 =>
-              val (s1, s2) = args.splitAt(idx)
-              (s1, s2.drop(1))
-            case _ => (args, Nil)
-        for filter <- selectedFilter(pattern)
-        yield (test: String) => filter(test) && !hasSucceeded(test, options, cacheTestResult)
+      args => filterForArgs(digests, config, taskName, args)
     }
 
   // cache the test digests against the fullClasspath.
@@ -200,19 +269,63 @@ object IncrementalTest:
       frameworkOptions: Seq[String],
       cacheTestResult: Boolean,
   ): Vector[String] =
-    val filters = selectedFilter(selected)
-    digests.iterator
-      .collect {
-        case (name, ts)
-            if cacheTestResult && !executed.contains(name) && filters.exists(_(name)) && {
-              val input = cacheInput(ts, frameworkOptions)
-              ActionCache.exists(taskName, input._1, input._2, input._3, config)
-            } =>
-          name
-      }
-      .toVector
-      .sorted
-  end cachedTestNames
+    cachedTestResults(
+      digests,
+      config,
+      taskName,
+      executed,
+      selected,
+      frameworkOptions,
+      cacheTestResult,
+      prefetched = None,
+    )._1
+
+  private[sbt] def cachedTestResults(
+      digests: Map[String, Digest],
+      config: BuildWideCacheConfiguration,
+      taskName: String,
+      executed: Set[String],
+      selected: Seq[String],
+      frameworkOptions: Seq[String],
+      cacheTestResult: Boolean,
+      prefetched: Option[Map[String, ActionResult]],
+  ): (Vector[String], Map[String, ActionResult]) =
+    if !cacheTestResult then (Vector.empty, Map.empty)
+    else
+      val filters = selectedFilter(selected)
+      prefetched match
+        case Some(hits) =>
+          val names = hits.keysIterator
+            .filter(n => !executed.contains(n) && digests.contains(n) && filters.exists(_(n)))
+            .toVector
+            .sorted
+          (names, hits)
+        case None =>
+          val candidates = digests.keysIterator
+            .filter(name => !executed.contains(name) && filters.exists(_(name)))
+            .toVector
+          val hits =
+            lookupCachedResults(digests, config, taskName, candidates, frameworkOptions, true)
+          (hits.keysIterator.toVector.sorted, hits)
+  end cachedTestResults
+
+  private[sbt] def restoreCachedReports(
+      reporters: Seq[TestStatusReporter],
+      digests: Map[String, Digest],
+      cached: Seq[String],
+      hits: Map[String, ActionResult],
+      config: BuildWideCacheConfiguration,
+      frameworkOptions: Seq[String],
+  ): Unit =
+    reporters.foreach: r =>
+      val reusable =
+        if ((r.digests eq digests) || r.digests == digests) &&
+          ActionCache.sameStores(r.cacheConfiguration.store, config.store) &&
+          r.cacheConfiguration.cacheVersion == config.cacheVersion &&
+          r.getArgs == frameworkOptions
+        then hits
+        else Map.empty[String, ActionResult]
+      r.restoreReports(cached, reusable)
 
 end IncrementalTest
 
@@ -269,21 +382,36 @@ private[sbt] case class TestStatusReporter(
 
   /** Restores the reports of suites reused from the cache, marked as cached. */
   def restoreReports(cachedNames: Seq[String]): Unit =
-    if reportListeners.nonEmpty && _cacheTestResult then
-      cachedNames.foreach: name =>
-        digests
-          .get(name)
-          .foreach: ts =>
-            val input = IncrementalTest.cacheInput(ts, getArgs)
-            ActionCache
-              .get[Seq[String], Int](
-                input._1,
-                input._2,
-                input._3,
-                CacheLevelTag.all.toList,
-                cacheConfiguration
+    restoreReports(cachedNames, Map.empty)
+
+  def restoreReports(
+      cachedNames: Seq[String],
+      prefetched: Map[String, ActionResult],
+  ): Unit =
+    if reportListeners.nonEmpty && _cacheTestResult && cachedNames.nonEmpty &&
+      !ActionCache.hasNoStore(cacheConfiguration.store)
+    then
+      val hits =
+        if prefetched.nonEmpty then prefetched
+        else
+          IncrementalTest.lookupCachedResults(
+            digests,
+            cacheConfiguration,
+            taskName = "",
+            cachedNames,
+            getArgs,
+            cacheTestResult = true,
+          )
+      val entries = cachedNames.flatMap(name => hits.get(name).map(name -> _))
+      ActionCache
+        .restoreBatch[String, Int](entries, cacheConfiguration)
+        .foreach: (name, _) =>
+          try reportListeners.foreach(_.markCached(name))
+          catch
+            case NonFatal(e) =>
+              cacheConfiguration.logger.debug(
+                s"Ignoring test report marking failure for $name: ${e.getMessage}"
               )
-              .foreach(_ => reportListeners.foreach(_.markCached(name)))
   def doComplete(finalResult: TestResult): Unit = ()
 end TestStatusReporter
 
