@@ -11,7 +11,7 @@ object Dependencies:
 
   // sbt modules
   val ioVersion = nightlyVersion.getOrElse("1.13.6")
-  val zincVersion = nightlyVersion.getOrElse("2.1.2")
+  val zincVersion = nightlyVersion.getOrElse("2.1.3")
 
   private val sbtIO = "org.scala-sbt" %% "io" % ioVersion
 
