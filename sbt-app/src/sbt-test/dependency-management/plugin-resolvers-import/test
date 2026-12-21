@@ -1,0 +1,3 @@
+> checkPluginResolversExcluded
+> set includePluginResolvers := true
+> checkPluginResolversIncluded
