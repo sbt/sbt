@@ -8,40 +8,35 @@
 
 package sbt.internal.util
 
-import java.io.PipedInputStream
-import java.util.concurrent.{ LinkedBlockingQueue, TimeUnit }
+import java.io.InputStream
+import java.util.concurrent.TimeUnit
+import scala.util.Using
 import verify.BasicTestSuite
 
 object WriteableInputStreamSpec extends BasicTestSuite:
   test("close wakes a parked reader with EOF"):
-    val (stream, result) = parkedReader()
-    stream.close()
-    assert(result.poll(5, TimeUnit.SECONDS) == -1)
-    assert(stream.read() == -1)
+    checkClose(false)
 
   test("close on an interrupted thread keeps the interrupt and wakes a parked reader"):
-    val (stream, result) = parkedReader()
-    val (thrown, stillInterrupted) =
-      try
-        Thread.currentThread().interrupt()
-        val thrown =
-          try
-            stream.close()
-            None
-          catch case e: InterruptedException => Some(e)
-        (thrown, Thread.interrupted())
-      finally Util.ignoreResult(Thread.interrupted())
-    assert(thrown.isEmpty, s"expected no exception, but got ${thrown.orNull}")
-    assert(stillInterrupted, "expected the interrupt flag to be kept, but it was cleared")
-    assert(result.poll(5, TimeUnit.SECONDS) == -1)
+    checkClose(true)
 
-  /** A stream whose input never delivers a byte, and a reader parked in its buffer. */
-  private def parkedReader(): (Terminal.WriteableInputStream, LinkedBlockingQueue[Integer]) =
-    val stream = Terminal.WriteableInputStream(new PipedInputStream(), "test")
-    val result = new LinkedBlockingQueue[Integer]
-    val reader = new Thread(() => result.put(stream.read()))
-    reader.setDaemon(true)
-    reader.start()
-    Thread.sleep(500)
-    (stream, result)
+  private def checkClose(interrupted: Boolean): Unit =
+    Using.resource(new InputTestFixture): f =>
+      val entered = f.gate()
+      val release = f.gate()
+      val stream = f.stream(new InputStream:
+        override def read(): Int =
+          entered.countDown()
+          release.await()
+          105)
+
+      val reader = f.start(stream.read())
+      f.await(entered)
+      f.run:
+        if interrupted then Thread.currentThread().interrupt()
+        stream.close()
+        Predef.assert(Thread.currentThread().isInterrupted == interrupted)
+      Predef.assert(reader.result() == -1)
+      Predef.assert(stream.read() == -1)
+      Predef.assert(stream.executor.awaitTermination(5, TimeUnit.SECONDS))
 end WriteableInputStreamSpec

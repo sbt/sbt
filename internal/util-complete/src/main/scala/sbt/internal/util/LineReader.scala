@@ -95,11 +95,23 @@ object LineReader:
       parser: Parser[?],
       terminal: Terminal,
   ): LineReader =
+    createReader(historyPath, parser, terminal, JLine3.apply)
+
+  /**
+   * Wrapper-factory injection lets caller tests select the sbt adapter independently of the environment.
+   * @param wrap builds each prompt's wrapper; the public overload supplies JLine3.apply
+   */
+  private[util] def createReader(
+      historyPath: Option[File],
+      parser: Parser[?],
+      terminal: Terminal,
+      wrap: Terminal => org.jline.terminal.Terminal,
+  ): LineReader =
     // We may want to consider in-sourcing LineReader.java from jline. We don't otherwise
     // directly need jline3 for sbt.
     new LineReader:
       override def readLine(prompt: String, mask: Option[Char]): Option[String] =
-        val term = JLine3(terminal)
+        val term = wrap(terminal)
         val reader = LineReaderBuilder
           .builder()
           .terminal(term)

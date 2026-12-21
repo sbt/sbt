@@ -48,25 +48,36 @@ private[sbt] object JLine3:
   private def unclosable(out: OutputStream): OutputStream = new FilterOutputStream(out):
     override def write(b: Array[Byte], off: Int, len: Int): Unit = this.out.write(b, off, len)
     override def close(): Unit = flush()
+
   private[util] def decodeInput(decoder: CharsetDecoder, inputStream: InputStream): Int =
-    val bytes = new Array[Byte](4)
-    var i = 0
-    var res = -2
-    while i < 4 && res == -2 do
-      inputStream.read() match
-        case -1   => res = -1
-        case byte =>
-          bytes(i) = byte.toByte
-          i += 1
-          val bb = ByteBuffer.wrap(bytes, 0, i)
-          try
-            val cb = decoder.decode(bb)
-            val it = cb.codePoints().iterator
-            if it.hasNext then res = it.next
-          catch
-            case _: CharacterCodingException =>
-    res
-  private def wrapTerminal(term: Terminal): JTerminal =
+    new InputDecoder(decoder, inputStream).read()
+
+  private class InputDecoder(decoder: CharsetDecoder, inputStream: InputStream):
+    private val bytes = new Array[Byte](4)
+    private var size = 0
+
+    def read(): Int =
+      var result = -2
+      while size < bytes.length && result == -2 do
+        inputStream.read() match
+          case -1   => result = -1
+          case byte =>
+            bytes(size) = byte.toByte
+            size += 1
+            try
+              val chars = decoder.decode(ByteBuffer.wrap(bytes, 0, size))
+              val points = chars.codePoints().iterator
+              if points.hasNext then result = points.next()
+            catch case _: CharacterCodingException => ()
+      size = 0
+      result
+  end InputDecoder
+
+  /**
+   * Builds the sbt adapter directly; package visibility lets unit tests bypass the
+   * environment-dependent provider choice in apply.
+   */
+  private[util] def wrapTerminal(term: Terminal): JTerminal =
     new AbstractTerminal(
       term.name,
       "nocapabilities",
@@ -74,15 +85,30 @@ private[sbt] object JLine3:
       SignalHandler.SIG_DFL
     ):
       val wrapperClosed = new AtomicBoolean(false)
+      private val readLock = new Object
+      private val stateLock = new Object
+      private var reading: Thread = null
+      private var readerClosed = false
+
+      // Serialize reads without holding the short ownership lock while waiting for input.
+      private def withRead[A](f: => A): A = readLock.synchronized {
+        stateLock.synchronized {
+          if readerClosed then throw new ClosedException
+          reading = Thread.currentThread()
+        }
+        try f
+        finally stateLock.synchronized { reading = null }
+      }
+
+      private def closeReader(): Unit = stateLock.synchronized {
+        readerClosed = true
+        Option(reading).foreach(_.interrupt())
+      }
+
       setOnClose { () =>
         doClose()
         reader.close()
-        if wrapperClosed.compareAndSet(false, true) then
-          // This is necessary to shutdown the non blocking input reader
-          // so that it doesn't keep blocking
-          term.inputStream match
-            case w: Terminal.WriteableInputStream => w.cancel()
-            case _                                =>
+        wrapperClosed.set(true)
       }
 
       // returns 'null' if the terminal was created with no provider
@@ -90,7 +116,7 @@ private[sbt] object JLine3:
       // returns 'null' if the terminal is not bound to a system stream.
       override def getSystemStream(): SystemStream = null
       override val input: InputStream = new InputStream:
-        override def read: Int =
+        override def read: Int = withRead {
           val res = term.inputStream match
             case w: Terminal.WriteableInputStream =>
               val result = new LinkedBlockingQueue[Integer]
@@ -101,12 +127,12 @@ private[sbt] object JLine3:
                   case i    => i.toInt
               catch
                 case _: InterruptedException =>
-                  w.cancel()
                   throw new ClosedException
             case _ => throw new ClosedException
           res match
             case 3 /* ctrl+c */ => throw new ClosedException
             case r              => r
+        }
       override val output: OutputStream = new OutputStream:
         override def write(b: Int): Unit = write(Array[Byte](b.toByte))
         override def write(b: Array[Byte]): Unit = if !wrapperClosed.get then
@@ -121,31 +147,30 @@ private[sbt] object JLine3:
         override def flush(): Unit = term.withPrintStream(_.flush())
 
       override val reader = new NonBlockingReader:
-        val buffer = new LinkedBlockingQueue[Integer]
-        val thread = new AtomicReference[Thread]
-        private def fillBuffer(): Unit = thread.synchronized {
-          thread.set(Thread.currentThread)
-          try buffer.put(decodeInput(encoding.newDecoder, term.inputStream))
-          catch case _: InterruptedException => buffer.put(-3)
-        }
-        override def close(): Unit = thread.get match
-          case null =>
-          case t    => t.interrupt()
-        override def read(timeout: Long, peek: Boolean) =
-          if buffer.isEmpty && !peek then fillBuffer()
+        private val buffer = new LinkedBlockingQueue[Integer]
+        private val decoder = new InputDecoder(encoding.newDecoder, term.inputStream)
+
+        override def close(): Unit = closeReader()
+
+        override def read(timeout: Long, peek: Boolean): Int = withRead {
+          // Keep the decoded value across interruption; unbounded add's true result is unused.
+          if buffer.isEmpty && !peek then Util.ignoreResult(buffer.add(decoder.read()))
           (if peek then buffer.peek else buffer.take) match
             case null => -2
-            case i    => if i == -3 then throw new InterruptedException else i
+            case i    => i.toInt
+        }
+
         override def peek(timeout: Long): Int = buffer.peek() match
           case null => -1
           case i    => i.toInt
+
         override def readBuffered(buf: Array[Char], off: Int, len: Int, timeout: Long): Int =
-          if buffer.isEmpty then fillBuffer()
-          buffer.take match
-            case i if i == -1 => -1
-            case i            =>
+          read(timeout, false) match
+            case -1 => -1
+            case i  =>
               buf(0) = i.toChar
               1
+
       override val writer: PrintWriter = new PrintWriter(output, true)
       /*
        * For now assume that the terminal capabilities for client and server

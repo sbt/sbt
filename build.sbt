@@ -268,6 +268,7 @@ val completeProj = (project in file("internal") / "util-complete")
     libraryDependencies += jline,
     libraryDependencies += jline3Reader,
     libraryDependencies += jline3Builtins,
+    Test / fork := true,
     mimaSettings,
     // Parser is used publicly, so we can't break bincompat.
     // mimaBinaryIssueFilters := Seq(),
