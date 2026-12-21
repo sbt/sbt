@@ -28,10 +28,9 @@ object ResolutionRun:
    * See https://github.com/sbt/sbt/issues/9821
    */
   lazy val defaultMirrors: Seq[Mirror] =
-    CoursierEnv.defaultMirrors(
+    coursierMirrors(
       CoursierEnv.mirrors.read(),
       CoursierEnv.mirrorsExtra.read(),
-      CoursierEnv.scalaCliConfig.read(),
       CacheEnv.configDir.read()
     ) ++
       mavenSettingsMirrors(
@@ -39,6 +38,13 @@ object ResolutionRun:
         CoursierEnv.mavenHome.read(),
         CoursierEnv.mavenHomeFallback.read()
       )
+
+  private[lmcoursier] def coursierMirrors(
+      mirrors: EnvValues,
+      mirrorsExtra: EnvValues,
+      configDir: EnvValues
+  ): Seq[Mirror] =
+    CoursierEnv.defaultMirrorConfFiles(mirrors, mirrorsExtra, configDir).flatMap(_.mirrors())
 
   private[lmcoursier] def mavenSettingsMirrors(
       mavenSettings: EnvValues,
@@ -119,38 +125,35 @@ object ResolutionRun:
 
     @nowarn
     val resolveTask: Resolve[Task] =
-      Resolve()
-        .copy(
-          // re-using various caches from a resolution of a configuration we extend
-          initialResolution = startingResolutionOpt,
-          dependencies = params.dependencies.collect {
-            case (config, dep) if configs(config) =>
-              dep
-          },
-          boms = params.boms,
-          repositories = repositories,
-          mirrors = defaultMirrors,
-          resolutionParams = params.params
-            .addForceVersion(
-              (if isSandboxConfig then Nil
-               else params.interProjectDependencies.map(_.moduleVersion))*
-            )
-            .withForceScalaVersion(params.autoScalaLibOpt.nonEmpty)
-            .withScalaVersionOpt(params.autoScalaLibOpt.map(_._2))
-            .copy(typelevel = params.params.typelevel, rules = rules),
-          cache = params.cache
-            .copy(logger = params.loggerOpt.getOrElse {
-              RefreshLogger.create(
-                if RefreshLogger.defaultFallbackMode then new FallbackRefreshDisplay()
-                else
-                  ProgressBarRefreshDisplay.create(
-                    if printOptionalMessage then log.info(initialMessage),
-                    if printOptionalMessage || verbosityLevel >= 2 then
-                      log.info(s"Resolved ${params.projectName} dependencies")
-                  )
+      Resolve[Task](
+        cache = params.cache.copy(logger = params.loggerOpt.getOrElse {
+          RefreshLogger.create(
+            if RefreshLogger.defaultFallbackMode then new FallbackRefreshDisplay()
+            else
+              ProgressBarRefreshDisplay.create(
+                if printOptionalMessage then log.info(initialMessage),
+                if printOptionalMessage || verbosityLevel >= 2 then
+                  log.info(s"Resolved ${params.projectName} dependencies")
               )
-            })
-        )
+          )
+        }),
+        initialResolution = startingResolutionOpt,
+        dependencies = params.dependencies.collect {
+          case (config, dep) if configs(config) =>
+            dep
+        },
+        boms = params.boms,
+        repositories = repositories,
+        mirrors = defaultMirrors,
+        resolutionParams = params.params
+          .addForceVersion(
+            (if isSandboxConfig then Nil
+             else params.interProjectDependencies.map(_.moduleVersion))*
+          )
+          .withForceScalaVersion(params.autoScalaLibOpt.nonEmpty)
+          .withScalaVersionOpt(params.autoScalaLibOpt.map(_._2))
+          .copy(typelevel = params.params.typelevel, rules = rules)
+      )
 
     val (period, maxAttempts) = params.retry
     val finalResult: Either[ResolutionError, Resolution] =
