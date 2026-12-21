@@ -8,16 +8,22 @@ object Runner:
 
   def javaVersion(javaCmd: String): Int =
     try
-      val pb = Process(Seq(javaCmd, "-Xms32M", "-Xmx32M", "-version"))
-      val out = pb.!!
-      val line = out.linesIterator.find(_.contains("version")).getOrElse("")
-      val quoted = line.split("\"").lift(1).getOrElse("")
-      val parts = quoted.replaceFirst("^1\\.", "").split("[.-_]")
-      val major = parts.headOption.flatMap(s => scala.util.Try(s.toInt).toOption).getOrElse(0)
-      if quoted.startsWith("1.") && parts.nonEmpty then
-        scala.util.Try(parts(0).toInt).toOption.getOrElse(major)
-      else major
+      val output = new StringBuilder
+      def append(line: String): Unit =
+        output.synchronized:
+          output.append(line).append('\n')
+          ()
+      val logger = ProcessLogger(append, append)
+      Process(Seq(javaCmd, "-Xms32M", "-Xmx32M", "-version")).!(logger)
+      output.synchronized(parseJavaVersion(output.toString))
     catch case _: Exception => 0
+
+  private val javaVersionPattern = "version \"([^\"]+)\"".r
+
+  private[sbtw] def parseJavaVersion(output: String): Int =
+    val version = javaVersionPattern.findFirstMatchIn(output).map(_.group(1)).getOrElse("")
+    val feature = if version.startsWith("1.") then version.drop(2) else version
+    feature.takeWhile(_.isDigit).toIntOption.getOrElse(0)
 
   /** Returns the minimum JDK version required for the given sbt version. */
   def minimumJdkVersion(sbtVersion: Option[String]): Int =
