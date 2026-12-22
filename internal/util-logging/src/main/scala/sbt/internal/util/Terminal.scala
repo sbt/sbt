@@ -521,13 +521,42 @@ object Terminal {
   private[this] val originalOut = new LinePrintStream(System.out)
   private[this] val originalErr = System.err
   private[this] val originalIn = System.in
-  private[sbt] class WriteableInputStream(in: InputStream, name: String)
-      extends SimpleInputStream
+
+  /**
+   * Combines injected bytes with demand-driven reads from an underlying stream.
+   * A dedicated reader buffers fetched bytes so canceling a waiting caller need not discard input.
+   * Tests inject the executor and demand queue to bound worker lifetime and observe accepted reads;
+   * ordinary construction creates both internally.
+   *
+   * @param in underlying input, which may block
+   * @param name reader-thread label used by the default constructor
+   * @param executor source-reader executor; injectable so tests can contain and verify its lifetime
+   * @param readQueue source-read requests; injectable so tests can gate and observe admission
+   */
+  private[sbt] class WriteableInputStream private[util] (
+      in: InputStream,
+      name: String,
+      private[util] val executor: java.util.concurrent.ExecutorService,
+      readQueue: LinkedBlockingQueue[Unit]
+  ) extends SimpleInputStream
       with AutoCloseable {
+    def this(in: InputStream, name: String, executor: java.util.concurrent.ExecutorService) =
+      this(in, name, executor, new LinkedBlockingQueue[Unit])
+
+    def this(in: InputStream, name: String) =
+      this(
+        in,
+        name,
+        Executors.newSingleThreadExecutor(r => new Thread(r, s"sbt-$name-input-reader"))
+      )
+
     private[this] val isRaw = new AtomicBoolean(false)
+
     final def write(bytes: Int*): Unit = buffer.synchronized {
-      bytes.foreach(b => buffer.put(b))
+      // add is noninterruptible and always returns true for this unbounded queue.
+      bytes.foreach(b => Util.ignoreResult(buffer.add(b)))
     }
+
     def setRawMode(toggle: Boolean): Unit = {
       isRaw.set(toggle)
       in match {
@@ -535,12 +564,11 @@ object Terminal {
         case _                       =>
       }
     }
-    private[this] val executor =
-      Executors.newSingleThreadExecutor(r => new Thread(r, s"sbt-$name-input-reader"))
+
     private[this] val buffer = new LinkedBlockingQueue[Integer]
     private[this] val closed = new AtomicBoolean(false)
-    private[this] val readQueue = new LinkedBlockingQueue[Unit]
     private[this] val readThread = new AtomicReference[Thread]
+
     /*
      * Starts a loop that fills a buffer with bytes from stdin. We only read from
      * the underlying stream when the buffer is empty and there is an active reader.
@@ -556,7 +584,9 @@ object Terminal {
       @tailrec def impl(): Unit = {
         val _ = readQueue.take
         val b = in.read
-        buffer.synchronized(buffer.put(b))
+
+        // Preserve the consumed byte despite interruption; unbounded add's true result is unused.
+        buffer.synchronized(Util.ignoreResult(buffer.add(b)))
         if (Thread.interrupted() || (b == -1 && isRaw.get)) closed.set(true)
         else impl()
       }
@@ -564,18 +594,26 @@ object Terminal {
       catch { case _: InterruptedException => closed.set(true) }
     }
     executor.submit(runnable)
+
+    /** The destination must have room for one value; production callers use fresh unbounded queues. */
     def read(result: LinkedBlockingQueue[Integer]): Unit =
       if (!closed.get)
         readThread.synchronized {
           readThread.set(Thread.currentThread)
           try buffer.poll match {
             case null =>
+              // Demand stays interruptible: a canceled read should not request more input.
               readQueue.put(())
-              result.put(buffer.take)
+
+              // add publishes the consumed byte despite interruption; its true result is unused.
+              Util.ignoreResult(result.add(buffer.take))
             case b if b == -1 => throw new ClosedChannelException
-            case b            => result.put(b)
+            case b            =>
+              // poll consumed this byte; use noninterruptible add and discard its true result.
+              Util.ignoreResult(result.add(b))
           } finally readThread.set(null)
         }
+
     override def read(): Int = {
       val result = new LinkedBlockingQueue[Integer]
       read(result)
@@ -584,6 +622,7 @@ object Terminal {
         case i    => i.toInt
       }
     }
+
     def cancel(): Unit = readThread.synchronized {
       Option(readThread.getAndSet(null)).foreach(_.interrupt())
       readQueue.clear()
@@ -592,6 +631,7 @@ object Terminal {
     override def available(): Int = {
       buffer.size
     }
+
     override def close(): Unit = if (closed.compareAndSet(false, true)) {
       executor.shutdownNow()
       ()
@@ -675,8 +715,83 @@ object Terminal {
       }
     }
   }
+
+  /**
+   * Multiplexes console input and boot-client input before the normal server is available.
+   * Polling interrupts switch between these interruptible sources.
+   * These dependencies are constructor parameters primarily so unit tests can control sources and
+   * console availability without mutating global terminal state.
+   * Suppliers are deliberately re-evaluated: boot forwarding and the active terminal can change
+   * while a read is pending. Each local snapshot belongs to one routing check or worker attempt.
+   *
+   * @param boot current boot-server input, or null when boot forwarding is unavailable
+   * @param console input of the currently active terminal
+   * @param hasConsole whether a local console exists; controls EOF when no boot clients are connected
+   */
+  private[util] class InputStreamMux(
+      boot: () => InputStream,
+      console: () => InputStream,
+      hasConsole: Boolean
+  ) extends SimpleInputStream {
+    private class ReadThread extends Thread with AutoCloseable {
+      val result = new LinkedBlockingQueue[Integer]
+      val running = new AtomicBoolean(true)
+      setDaemon(true)
+      start()
+
+      override def run(): Unit = while (running.get) {
+        // Refresh the route each attempt; boot forwarding can change while input is pending.
+        val bootStream = boot()
+        bootStream match {
+          case null =>
+          case is =>
+            def readFrom(inputStream: InputStream) =
+              try {
+                if (running.get) {
+                  inputStream.read match {
+                    case -1 =>
+                    case `NO_BOOT_CLIENTS_CONNECTED` =>
+                      if (!hasConsole) {
+                        // add publishes EOF despite interruption; its true result is unused.
+                        Util.ignoreResult(result.add(-1))
+                        running.set(false)
+                      }
+                    case i =>
+                      // Keep the consumed byte despite interruption; add's true result is unused.
+                      Util.ignoreResult(result.add(i))
+                      running.set(false)
+                  }
+                }
+              } catch { case _: InterruptedException => }
+            readFrom(is)
+            readFrom(console())
+        }
+      }
+
+      override def close(): Unit = if (running.compareAndSet(true, false)) this.interrupt()
+    }
+
+    override def read(): Int = {
+      // This only selects the fast path; the worker refreshes routing before each attempt.
+      val bootStream = boot()
+      if (bootStream == null) console().read()
+      else {
+        val thread = new ReadThread
+
+        @tailrec def poll(): Int = thread.result.poll(10, TimeUnit.MILLISECONDS) match {
+          case null =>
+            thread.interrupt()
+            poll()
+          case i => i
+        }
+        poll()
+      }
+    }
+  }
+
   private[this] object proxyInputStream extends SimpleInputStream {
     private[this] val isScripted = System.getProperty("sbt.scripted", "false") == "true"
+
     /*
      * This is to handle the case when a remote client starts sbt and the build fails.
      * We need to be able to consume input bytes from the remote client, but they
@@ -687,51 +802,14 @@ object Terminal {
      * of the input streams and periodically interrupt the thread to switch between
      * the two input streams.
      */
-    private class ReadThread extends Thread with AutoCloseable {
-      val result = new LinkedBlockingQueue[Integer]
-      val running = new AtomicBoolean(true)
-      setDaemon(true)
-      start()
-      override def run(): Unit = while (running.get) {
-        bootInputStreamHolder.get match {
-          case null =>
-          case is =>
-            def readFrom(inputStream: InputStream) =
-              try {
-                if (running.get) {
-                  inputStream.read match {
-                    case -1 =>
-                    case `NO_BOOT_CLIENTS_CONNECTED` =>
-                      if (!Terminal.hasConsole) {
-                        result.put(-1)
-                        running.set(false)
-                      }
-                    case i =>
-                      result.put(i)
-                      running.set(false)
-                  }
-                }
-              } catch { case _: InterruptedException => }
-            readFrom(is)
-            readFrom(activeTerminal.get().inputStream)
-        }
-      }
-      override def close(): Unit = if (running.compareAndSet(true, false)) this.interrupt()
-    }
-    override def read(): Int = {
-      if (isScripted) -1
-      else if (bootInputStreamHolder.get == null) activeTerminal.get().inputStream.read()
-      else {
-        val thread = new ReadThread
-        @tailrec def poll(): Int = thread.result.poll(10, TimeUnit.MILLISECONDS) match {
-          case null =>
-            thread.interrupt()
-            poll()
-          case i => i
-        }
-        poll()
-      }
-    }
+    private val mux = new InputStreamMux(
+      () => bootInputStreamHolder.get,
+      () => activeTerminal.get().inputStream,
+      hasConsole
+    )
+
+    override def read(): Int = if (isScripted) -1 else mux.read()
+
     override def available(): Int =
       if (isScripted) 0
       else
