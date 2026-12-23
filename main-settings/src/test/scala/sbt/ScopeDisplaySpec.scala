@@ -33,6 +33,7 @@ object ScopeDisplaySpec extends Properties:
       "Scope.display should display the sanitized scope",
       Scope.display(sanitizedKey.scope, "/", showProjectName) ==== "blah"
     ),
+    example("Scope interns instances and copy returns this when unchanged", testScopeInterning),
   ) ++ displayRelativeCases.map: (name, ref, expected) =>
     example(
       s"Def.displayRelative2 should display $name",
@@ -72,4 +73,18 @@ object ScopeDisplaySpec extends Properties:
   val p1 = project
   val p2 = ProjectRef(b1, "baz")
   val p3 = ProjectRef(b2, "qux")
+
+  private def testScopeInterning: Result =
+    val s1 = Scope(Select(p1), Select(ConfigKey("compile")), ScopeAxis.Zero, ScopeAxis.Zero)
+    val s2 = Scope(Select(p1), Select(ConfigKey("compile")), ScopeAxis.Zero, ScopeAxis.Zero)
+    val s3 = Scope(Select(p1), Select(ConfigKey("test")), ScopeAxis.Zero, ScopeAxis.Zero)
+    val copiedSame = s1.copy(task = ScopeAxis.Zero)
+    Result.all(
+      List(
+        Result.assert(s1 eq s2).log("Scope.apply interns equal scopes"),
+        Result.assert(copiedSame eq s1).log("Scope.copy returns this when unchanged"),
+        (s1.hashCode ==== s2.hashCode).log("hashCode consistent"),
+        Result.assert(s1 != s3).log("distinct scopes unequal"),
+      )
+    )
 end ScopeDisplaySpec
