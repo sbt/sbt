@@ -6,7 +6,7 @@ lazy val checkExternalResolverOverride = taskKey[Unit]("")
 lazy val checkSbtResolverOverride = taskKey[Unit]("")
 
 def names(resolvers: Seq[Resolver]): Seq[String] =
-  resolvers.map(_.name).filterNot(_ == "inter-project")
+  resolvers.map(_.name).filterNot(Set("inter-project", "local-publish"))
 
 lazy val root = (project in file("."))
   .settings(
