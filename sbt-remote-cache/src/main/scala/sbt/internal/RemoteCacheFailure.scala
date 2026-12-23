@@ -14,9 +14,10 @@ object RemoteCacheFailure:
    * counts as an answer, so an unexpected failure keeps the cache in use rather than disabling it.
    */
   private[sbt] def classify(e: Throwable): CacheFailure = e match
-    case e: StatusRuntimeException => fromGrpc(e.getStatus().getCode())
-    case e: StatusError            => fromHttp(e.status)
-    case _: TimeoutException       => CacheFailure.Transient
+    case e: StatusRuntimeException            => fromGrpc(e.getStatus().getCode())
+    case e: StatusError                       => fromHttp(e.status)
+    case _: GrpcActionCacheStore.MissingBlobs => CacheFailure.Answered
+    case _: TimeoutException                  => CacheFailure.Transient
     // A refused connection or a reset socket, which gRPC would have reported as UNAVAILABLE.
     case _: IOException => CacheFailure.Transient
     case _              => CacheFailure.Answered
