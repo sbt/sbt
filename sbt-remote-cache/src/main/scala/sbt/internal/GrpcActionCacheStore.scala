@@ -178,6 +178,8 @@ object GrpcActionCacheStore:
         catch case NonFatal(e) => applier.fail(Status.UNAUTHENTICATED.withCause(e))
   end AuthCallCredentials
 
+  private[internal] final class MissingBlobs(message: String) extends IOException(message)
+
   /**
    * Fails a batch read in which any blob failed, like a failed download. Returning no paths
    * instead let a cache hit be served without its outputs (sbt/sbt#9827).
@@ -187,9 +189,11 @@ object GrpcActionCacheStore:
     if failed.nonEmpty then
       val details = failed.map: r =>
         s"${r.getDigest().getHash()} (code ${r.getStatus().getCode()}: ${r.getStatus().getMessage()})"
-      throw IOException(
+      val message =
         s"failed to read ${failed.size} of ${responses.size} blobs: ${details.mkString(", ")}"
-      )
+      if failed.forall(_.getStatus().getCode() == Status.Code.NOT_FOUND.value()) then
+        throw MissingBlobs(message)
+      else throw IOException(message)
 
   /**
    * Keeps the blobs a batch update stored, with the reason for each one it did not store. A batch
