@@ -19,7 +19,9 @@ import org.scalasbt.shadedgson.com.google.gson.JsonObject;
 import org.scalasbt.shadedgson.com.google.gson.reflect.TypeToken;
 import sbt.internal.worker1.ForkTestMain.AnnotatedFingerscan;
 import sbt.internal.worker1.ForkTestMain.ForkEvent;
+import sbt.internal.worker1.ForkTestMain.ForkTestSummary;
 import sbt.internal.worker1.ForkTestMain.SubclassFingerscan;
+import sbt.internal.worker1.TestInfo.DiscoveredFramework;
 import sbt.internal.worker1.TestInfo.TestRunner;
 import sbt.testing.Fingerprint;
 import sbt.testing.OptionalThrowable;
@@ -29,6 +31,7 @@ import sbt.testing.TaskDef;
 
 final class TestPayloadAdapters {
   private static final Type STRINGS = new TypeToken<ArrayList<String>>() {}.getType();
+  private static final Type FINGERPRINTS = new TypeToken<ArrayList<Fingerprint>>() {}.getType();
   private static final Type TASK_DEFS = new TypeToken<ArrayList<TaskDef>>() {}.getType();
   private static final Type TEST_RUNNERS = new TypeToken<ArrayList<TestRunner>>() {}.getType();
 
@@ -37,8 +40,10 @@ final class TestPayloadAdapters {
   static GsonBuilder register(GsonBuilder builder) {
     register(builder, TestInfo.class, TestPayloadAdapters::readTestInfo);
     register(builder, TestRunner.class, TestPayloadAdapters::readTestRunner);
+    register(builder, DiscoveredFramework.class, TestPayloadAdapters::readDiscoveredFramework);
     register(builder, TestLogInfo.class, TestPayloadAdapters::readTestLogInfo);
     register(builder, ForkEvent.class, TestPayloadAdapters::readForkEvent);
+    register(builder, ForkTestSummary.class, TestPayloadAdapters::readForkTestSummary);
     return builder;
   }
 
@@ -85,6 +90,22 @@ final class TestPayloadAdapters {
         context.deserialize(json.get("status"), Status.class),
         context.deserialize(json.get("throwable"), OptionalThrowable.class),
         longOrZero(context.deserialize(json.get("duration"), Long.class)));
+  }
+
+  private static DiscoveredFramework readDiscoveredFramework(
+      JsonObject json, JsonDeserializationContext context) {
+    return new DiscoveredFramework(
+        context.deserialize(json.get("name"), String.class),
+        context.deserialize(json.get("fingerprints"), FINGERPRINTS),
+        context.deserialize(json.get("usedJarHashes"), STRINGS));
+  }
+
+  private static ForkTestSummary readForkTestSummary(
+      JsonObject json, JsonDeserializationContext context) {
+    return new ForkTestSummary(
+        longOrZero(context.deserialize(json.get("id"), Long.class)),
+        context.deserialize(json.get("name"), String.class),
+        context.deserialize(json.get("summary"), String.class));
   }
 
   static SubclassFingerscan readSubclassFingerscan(Gson gson, JsonObject json) {

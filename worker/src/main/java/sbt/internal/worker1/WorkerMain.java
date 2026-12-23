@@ -22,11 +22,15 @@ import java.nio.channels.SocketChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.CodeSource;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Scanner;
 import java.util.Set;
 import org.scalasbt.shadedgson.com.google.gson.Gson;
@@ -167,6 +171,7 @@ public final class WorkerMain {
     try {
       String method = o.getAsJsonPrimitive("method").getAsString();
       JsonObject params = o.getAsJsonObject("params");
+      Object result = 0;
       switch (method) {
         case "run":
           RunInfo info = g.fromJson(params, RunInfo.class);
@@ -176,6 +181,9 @@ public final class WorkerMain {
           TestInfo testInfo = g.fromJson(params, TestInfo.class);
           test(id, testInfo);
           break;
+        case "discoverFrameworks":
+          result = discoverFrameworks(g.fromJson(params, TestInfo.class));
+          break;
         case "console":
           ConsoleInfo consoleInfo = g.fromJson(params, ConsoleInfo.class);
           console(id, consoleInfo);
@@ -183,7 +191,9 @@ public final class WorkerMain {
         case "bye":
           break;
       }
-      String response = String.format("{ \"jsonrpc\": \"2.0\", \"result\": 0, \"id\": %d }", id);
+      String response =
+          String.format(
+              "{ \"jsonrpc\": \"2.0\", \"result\": %s, \"id\": %d }", g.toJson(result), id);
       this.jsonOut.println(response);
       this.jsonOut.flush();
       return !method.equals("bye");
@@ -228,6 +238,80 @@ public final class WorkerMain {
       }
     } else {
       throw new RuntimeException("only jvm is supported");
+    }
+  }
+
+  private TestInfo.DiscoveredFramework[] discoverFrameworks(TestInfo info) throws Exception {
+    ClassLoader parent = ForkTestMain.class.getClassLoader();
+    List<FilePath> cp = info.jvmRunInfo.classpath;
+    URL[] urls = new URL[cp.size()];
+    Map<String, String> hashes = new HashMap<>();
+    for (int i = 0; i < cp.size(); i++) {
+      FilePath fp = cp.get(i);
+      urls[i] = fp.path.toURL();
+      if (fp.digest != null && !fp.digest.isEmpty() && !urls[i].getPath().endsWith("/")) {
+        hashes.put(urls[i].toExternalForm(), fp.digest);
+      }
+    }
+    ArrayList<TestInfo.DiscoveredFramework> out = new ArrayList<>();
+    for (TestInfo.TestRunner runner : info.testRunners) {
+      try (RecordingClassLoader cl = new RecordingClassLoader(urls, parent)) {
+        Framework fw = loadFramework(runner.implClassNames, cl);
+        if (fw != null) {
+          ArrayList<Fingerprint> fps = new ArrayList<>();
+          for (Fingerprint fp : fw.fingerprints()) {
+            if (fp instanceof SubclassFingerprint) {
+              fps.add(new ForkTestMain.SubclassFingerscan((SubclassFingerprint) fp));
+            } else if (fp instanceof AnnotatedFingerprint) {
+              fps.add(new ForkTestMain.AnnotatedFingerscan((AnnotatedFingerprint) fp));
+            }
+          }
+          ArrayList<String> used = new ArrayList<>();
+          for (String src : cl.sources) {
+            String h = src == null ? null : hashes.get(src);
+            if (h == null) {
+              used = null;
+              break;
+            }
+            used.add(h);
+          }
+          out.add(
+              new TestInfo.DiscoveredFramework(
+                  fw.name(), fps, used == null || used.isEmpty() ? null : used));
+        }
+      }
+    }
+    return out.toArray(new TestInfo.DiscoveredFramework[0]);
+  }
+
+  private static Framework loadFramework(List<String> implClassNames, ClassLoader cl)
+      throws Exception {
+    for (String name : implClassNames) {
+      try {
+        Object raw = Class.forName(name, true, cl).getDeclaredConstructor().newInstance();
+        return raw instanceof Framework
+            ? (Framework) raw
+            : new FrameworkWrapper((org.scalatools.testing.Framework) raw);
+      } catch (ClassNotFoundException e) {
+      }
+    }
+    return null;
+  }
+
+  private static final class RecordingClassLoader extends URLClassLoader {
+    final Set<String> sources = new LinkedHashSet<>();
+
+    RecordingClassLoader(URL[] urls, ClassLoader parent) {
+      super(urls, parent);
+    }
+
+    @Override
+    protected Class<?> findClass(String name) throws ClassNotFoundException {
+      Class<?> cls = super.findClass(name);
+      CodeSource cs = cls.getProtectionDomain().getCodeSource();
+      sources.add(
+          cs != null && cs.getLocation() != null ? cs.getLocation().toExternalForm() : null);
+      return cls;
     }
   }
 
