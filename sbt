@@ -378,11 +378,15 @@ addSbtScriptProperty () {
 }
 
 addJdkWorkaround () {
-  local is_25="$(expr $java_version ">=" 25)"
+  local is_24_plus="$(expr $java_version ">=" 24)"
+  local is_25_plus="$(expr $java_version ">=" 25)"
   if [[ "$hide_jdk_warnings" == "0" ]]; then
     :
   else
-    if [[ "$is_25" == "1" ]]; then
+    if [[ "$is_24_plus" == "1" ]]; then
+      addJava "--enable-native-access=ALL-UNNAMED"
+    fi
+    if [[ "$is_25_plus" == "1" ]]; then
       local sun_misc_unsafe="false"
       for i in "${java_args[@]}"; do
         if [[ "${i}" == *--sun-misc-unsafe-memory-access=* ]] ; then
@@ -392,7 +396,6 @@ addJdkWorkaround () {
       if [[ "$sun_misc_unsafe" != "true" ]] ; then
         addJava "--sun-misc-unsafe-memory-access=allow"
       fi
-      addJava "--enable-native-access=ALL-UNNAMED"
     fi
   fi
 }

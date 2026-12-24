@@ -97,14 +97,12 @@ object Main:
           else Memory.addDefaultMemory(javaOpts, sbtOpts, javaVer, LauncherOptions.defaultMemMb)
           sbtOpts = finalSbt
 
-          if !opts.noHideJdkWarnings && javaVer >= 25 then
-            if !sbtOpts.exists(_.contains("--sun-misc-unsafe-memory-access=")) then
-              sbtOpts = sbtOpts ++ Seq("--sun-misc-unsafe-memory-access=allow")
-            end if
-
-            sbtOpts = sbtOpts ++ Seq(
-              "--enable-native-access=ALL-UNNAMED"
-            )
+          if !opts.noHideJdkWarnings then
+            if javaVer >= 24 then sbtOpts = sbtOpts ++ Seq("--enable-native-access=ALL-UNNAMED")
+            if javaVer >= 25 then
+              if !sbtOpts.exists(_.contains("--sun-misc-unsafe-memory-access=")) then
+                sbtOpts = sbtOpts ++ Seq("--sun-misc-unsafe-memory-access=allow")
+              end if
           val javaOptsWithDebug = opts.jvmDebug.fold(finalJava)(port =>
             finalJava :+ s"-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=$port"
           )

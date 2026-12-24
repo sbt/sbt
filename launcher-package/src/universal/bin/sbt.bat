@@ -795,8 +795,11 @@ if defined sbt_args_no_server (
 )
 
 if not defined sbt_args_no_hide_jdk_warnings (
-  if /I !JAVA_VERSION! EQU 25 (
-    set _SBT_OPTS=--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED !_SBT_OPTS!
+  if /I !JAVA_VERSION! GEQ 24 (
+    set _SBT_OPTS=--enable-native-access=ALL-UNNAMED !_SBT_OPTS!
+  )
+  if /I !JAVA_VERSION! GEQ 25 (
+    set _SBT_OPTS=--sun-misc-unsafe-memory-access=allow !_SBT_OPTS!
   )
 )
 
