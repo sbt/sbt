@@ -1,4 +1,4 @@
-Global / semanticdbVersion := "4.15.2"
+Global / semanticdbVersion := "4.17.4"
 scalacOptions ++= Seq("-feature", "-language:implicitConversions")
 
 addSbtPlugin("com.github.sbt" % "sbt-pgp" % "2.4.0")
