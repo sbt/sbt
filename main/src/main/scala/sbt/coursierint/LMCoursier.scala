@@ -35,6 +35,12 @@ import xsbti.AppConfiguration
 object LMCoursier:
   private val credentialRegistry: ConcurrentHashMap[(String, String), IvyCredentials] =
     new ConcurrentHashMap
+  private val preemptiveCredentialRegistry: ConcurrentHashMap[(String, String), java.lang.Boolean] =
+    new ConcurrentHashMap
+
+  private[sbt] def isPreemptiveCredential(credentials: IvyCredentials.DirectCredentials): Boolean =
+    Option(preemptiveCredentialRegistry.get((credentials.host, credentials.realm)))
+      .exists(_.booleanValue())
 
   def defaultUserAgent(sbtVer: String): String =
     sys.props
@@ -290,13 +296,17 @@ object LMCoursier:
     def registerCredentials(creds: IvyCredentials): Unit =
       (creds match
         case dc: IvyCredentials.DirectCredentials =>
-          Right[String, IvyCredentials.DirectCredentials](dc)
+          Right((dc, false))
         case fc: IvyCredentials.FileCredentials =>
-          sbt.librarymanagement.CredentialUtils.loadCredentials(fc.path)
+          sbt.librarymanagement.CredentialUtils
+            .loadCredentialsWithOptions(fc.path)
+            .map(loaded => (loaded.credentials, loaded.preemptive))
       ) match
-        case Left(err) => st.log.warn(err)
-        case Right(d)  =>
-          credentialRegistry.put((d.host, d.realm), d)
+        case Left(err)              => st.log.warn(err)
+        case Right((d, preemptive)) =>
+          val key = (d.host, d.realm)
+          credentialRegistry.put(key, d)
+          preemptiveCredentialRegistry.put(key, java.lang.Boolean.valueOf(preemptive))
           ()
     import scala.jdk.CollectionConverters.*
     (ThisBuild / Keys.credentials).value foreach registerCredentials

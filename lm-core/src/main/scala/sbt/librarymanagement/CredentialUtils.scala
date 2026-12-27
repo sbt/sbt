@@ -29,6 +29,16 @@ object CredentialUtils:
         case Right(dc) => dc
 
   def loadCredentials(path: File): Either[String, Credentials.DirectCredentials] =
+    loadCredentialFields(path).map(_._1)
+
+  private[sbt] def loadCredentialsWithOptions(path: File): Either[String, LoadedCredentials] =
+    loadCredentialFields(path).flatMap { case (credentials, props) =>
+      parsePreemptive(props, path).map(LoadedCredentials(credentials, _))
+    }
+
+  private def loadCredentialFields(
+      path: File
+  ): Either[String, (Credentials.DirectCredentials, Map[String, String])] =
     if !path.exists then Left("Credentials file " + path + " does not exist")
     else
       val props = read(path)
@@ -38,7 +48,21 @@ object CredentialUtils:
         pass <- lookup(props, PasswordKeys, path)
       yield
         val realm = props.keysIterator.find(RealmKeys.contains).flatMap(props.get).orNull
-        new Credentials.DirectCredentials(realm, host, user, pass)
+        (new Credentials.DirectCredentials(realm, host, user, pass), props)
+
+  private[sbt] final case class LoadedCredentials(
+      credentials: Credentials.DirectCredentials,
+      preemptive: Boolean
+  )
+
+  private def parsePreemptive(
+      props: Map[String, String],
+      path: File
+  ): Either[String, Boolean] =
+    props.get("preemptive").map(_.toLowerCase) match
+      case None | Some("false") => Right(false)
+      case Some("true")         => Right(true)
+      case Some(_) => Left(s"preemptive must be true or false in credentials file: $path")
 
   private val RealmKeys = Set("realm")
   private val HostKeys = List("host", "hostname")

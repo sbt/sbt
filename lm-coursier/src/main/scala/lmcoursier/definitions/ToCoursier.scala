@@ -38,6 +38,18 @@ object ToCoursier:
         passOnRedirect = authentication.passOnRedirect
       )
 
+  def preemptiveAuthentication(
+      authentication: lmcoursier.credentials.DirectCredentials
+  ): coursier.core.Authentication =
+    coursier.core
+      .Authentication(authentication.username, authentication.password)
+      .copy(
+        optional = false,
+        realmOpt = None,
+        httpsOnly = authentication.httpsOnly,
+        passOnRedirect = false
+      )
+
   def module(mod: Module): coursier.core.Module =
     module(mod.organization.value, mod.name.value, mod.attributes)
 
