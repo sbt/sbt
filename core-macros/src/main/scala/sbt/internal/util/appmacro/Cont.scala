@@ -216,6 +216,28 @@ trait Cont:
               case _                    => false
         containsFile(TypeRepr.of[A1])
 
+      def tupleElementTypes(tpe: TypeRepr): Option[List[TypeRepr]] =
+        val dealiased = tpe.dealias
+        if dealiased =:= TypeRepr.of[EmptyTuple] then Some(Nil)
+        else
+          dealiased match
+            case AppliedType(constructor, List(head, tail))
+                if constructor.typeSymbol.fullName == "scala.*:" =>
+              tupleElementTypes(tail).map(head :: _)
+            case _ => None
+
+      def summonTupleHashWriter[A1: Type](tpe: TypeRepr): Option[Expr[HashWriter[A1]]] =
+        tupleElementTypes(tpe)
+          .filter(_.nonEmpty)
+          .map: elements =>
+            val writers = elements.map: element =>
+              element.asType match
+                case '[t] =>
+                  val writer = summonHashWriter[t]
+                  '{ $writer.asInstanceOf[HashWriter[Any]] }
+            val writerList = Expr.ofList(writers)
+            '{ TupleHashWriter.apply[A1 & Tuple]($writerList).asInstanceOf[HashWriter[A1]] }
+
       val inputBuf = ListBuffer[Input]()
       val outputBuf = ListBuffer[Output]()
       lazy val outputAccSym: Symbol =
@@ -454,7 +476,7 @@ trait Cont:
                 import BasicJsonProtocol.*
                 summon[HashWriter[Unit]]
               }.asExprOf[HashWriter[A2]]
-            else summonHashWriter[A2]
+            else summonTupleHashWriter[A2](TypeRepr.of[A2]).getOrElse(summonHashWriter[A2])
           val tagsExpr = '{ List(${ Varargs(tags.map(Expr[CacheLevelTag](_))) }*) }
           val block = letOutput(outputs, cacheConfigExpr)(body)
           '{
