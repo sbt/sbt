@@ -27,6 +27,20 @@ object Resolvers:
       else None
     else None
 
+  private def withTrailingSlash(root: String): String =
+    if root.endsWith("/") then root else root + "/"
+
+  // Maven Central and Google's mirrors of it only host releases, and Maven Central's snapshot
+  // repository only snapshots, so coursier doesn't ask them for the other kind of versions
+  private val releasesOnlyRoots: Set[String] = Set(
+    Resolver.DefaultMavenRepositoryRoot,
+    Resolver.GoogleMavenCentralRoot,
+    Resolver.GoogleMavenCentralEuRoot,
+    Resolver.GoogleMavenCentralAsiaRoot
+  ).map(withTrailingSlash)
+  private val snapshotsOnlyRoots: Set[String] =
+    Set(Resolver.sonatypeCentralSnapshots.root).map(withTrailingSlash)
+
   private def mavenRepositoryOpt(
       root: String,
       log: Logger,
@@ -35,11 +49,14 @@ object Resolvers:
   ): Option[SbtMavenRepository] =
     try
       CacheUrl.url(root, classLoaders) // ensure root is a URL whose protocol can be handled here
-      val root0 = if root.endsWith("/") then root else root + "/"
+      val root0 = withTrailingSlash(root)
       Some(
         SbtMavenRepository(
           root0,
           authentication = authentication
+        ).copy(
+          releases = !snapshotsOnlyRoots(root0),
+          snapshots = !releasesOnlyRoots(root0)
         )
       )
     catch
