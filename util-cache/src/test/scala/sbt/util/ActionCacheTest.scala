@@ -525,6 +525,37 @@ object ActionCacheTest extends BasicTestSuite:
         assert(IO.read(dir / "a.txt") == "contents A", "diverged file was not restored")
         assert(!(dir / "stray.txt").exists, "stray file was not removed")
 
+  List(true, false).foreach: skipValue =>
+    val missing = if skipValue then "task value" else "output file"
+    test(s"A restore without an inlined value reruns the task after skipping the $missing"):
+      import sjsonnew.BasicJsonProtocol.*
+      IO.withTemporaryDirectory: root =>
+        val out = root / "out"
+        val path = out / "data.txt"
+        var skip = false
+        var calls = 0
+        val cache = new DiskActionCacheStore((root / "store").toPath, fileConverter):
+          override def get(req: GetActionResultRequest): Either[Throwable, ActionResult] =
+            super.get(req).map(_.withContents(Vector.empty))
+          override def syncBlobs(refs: Seq[HashedVirtualFileRef], dir: Path): Seq[Path] =
+            if !skip then super.syncBlobs(refs, dir)
+            else
+              skip = false
+              super.syncBlobs(if skipValue then refs.tail else refs.init, dir)
+        val config = getCacheConfig(cache, out)
+        def build(): Int =
+          ActionCache.cache(1, Digest.zero, Digest.zero, tags, config): k =>
+            calls += 1
+            InternalActionResult(k, Seq(StringVirtualFile1(path.toString, "11")))
+        assert(build() == 1)
+        Files.delete(path.toPath)
+        skip = true
+        assert(build() == 1)
+        assert(calls == 2)
+        assert(IO.read(path) == "11")
+        assert(build() == 1)
+        assert(calls == 2)
+
   test("In-memory cache can hold action value"):
     withInMemoryCache(testActionCacheBasic)
 
