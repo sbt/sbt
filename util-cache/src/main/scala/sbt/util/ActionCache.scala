@@ -298,7 +298,7 @@ object ActionCache:
                 val str = String(head.array(), StandardCharsets.UTF_8)
                 parseCachedValue(str, result, isFailure).getOrElse(Left(None))
               case _ =>
-                if paths.isEmpty then Left(None)
+                if paths.isEmpty || paths.size != result.outputFiles.size then Left(None)
                 else
                   val str = IO.read(paths.head.toFile())
                   parseCachedValue(str, result, isFailure).getOrElse(Left(None))
