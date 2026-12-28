@@ -9,14 +9,14 @@
 package sbt
 
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 
 import sbt.internal.util.{ AttributeKey, AttributeMap, Dag }
 import sbt.internal.util.Util.*
 import sbt.ScopeAxis.{ Select, This, Zero }
 
 import sbt.io.IO
-import scala.collection.concurrent.TrieMap
-import scala.runtime.ScalaRunTime
+import scala.util.hashing.MurmurHash3
 
 final case class Scope private (
     project: ScopeAxis[Reference],
@@ -26,7 +26,23 @@ final case class Scope private (
 ):
   // Since we use a uniqueness cache we can pre-compute the hashCode for free
   // It is always going to be used at least once
-  override val hashCode = ScalaRunTime._hashCode(this)
+  override val hashCode: Int =
+    var h = MurmurHash3.productSeed
+    h = MurmurHash3.mix(h, if project == null then 0 else project.hashCode)
+    h = MurmurHash3.mix(h, if config == null then 0 else config.hashCode)
+    h = MurmurHash3.mix(h, if task == null then 0 else task.hashCode)
+    h = MurmurHash3.mix(h, if extra == null then 0 else extra.hashCode)
+    MurmurHash3.finalizeHash(h, 4)
+
+  override def equals(other: Any): Boolean =
+    (this eq other.asInstanceOf[AnyRef]) || (other match
+      case that: Scope =>
+        this.hashCode == that.hashCode &&
+        this.project == that.project &&
+        this.config == that.config &&
+        this.task == that.task &&
+        this.extra == that.extra
+      case _ => false)
 
   def rescope(project: Reference): Scope = copy(project = Select(project))
   def rescope(config: ConfigKey): Scope = copy(config = Select(config))
@@ -40,7 +56,10 @@ final case class Scope private (
       config: ScopeAxis[ConfigKey] = this.config, // scruff: ignore(no_default_param)
       task: ScopeAxis[AttributeKey[?]] = this.task, // scruff: ignore(no_default_param)
       extra: ScopeAxis[AttributeMap] = this.extra // scruff: ignore(no_default_param)
-  ): Scope = Scope(project, config, task, extra)
+  ): Scope =
+    if (project eq this.project) && (config eq this.config) && (task eq this.task) && (extra eq this.extra)
+    then this
+    else Scope(project, config, task, extra)
 
   override def toString: String = this match
     case Scope(Zero, Zero, Zero, Zero) => "Global"
@@ -52,7 +71,7 @@ object Scope:
   // We use a global uniqueness cache to avoid duplicating Scope.
   // At the time of writing, it divides the number of long-living instances by 15
   // reducing the pressure on the heap, and speed up the loading.
-  private val uniquenessCache = TrieMap.empty[Scope, Scope]
+  private val uniquenessCache = new ConcurrentHashMap[Scope, Scope]
 
   def apply(
       project: ScopeAxis[Reference],
@@ -61,7 +80,11 @@ object Scope:
       extra: ScopeAxis[AttributeMap]
   ): Scope =
     val scope = new Scope(project, config, task, extra)
-    uniquenessCache.getOrElseUpdate(scope, scope)
+    val existing = uniquenessCache.get(scope)
+    if existing != null then existing
+    else
+      val prev = uniquenessCache.putIfAbsent(scope, scope)
+      if prev == null then scope else prev
 
   val ThisScope: Scope = new Scope(This, This, This, This)
   val Global: Scope = new Scope(Zero, Zero, Zero, Zero)
