@@ -14,16 +14,17 @@ import sbt.plugins.{ CorePlugin, IvyPlugin, JvmPlugin }
 private[internal] object ClassLoaderWarmup:
   def warmup(): Unit =
     if Runtime.getRuntime.availableProcessors > 1 then
-      val executorService: ExecutorService =
-        Executors.newFixedThreadPool(Runtime.getRuntime.availableProcessors - 1)
-      def submit[R](f: => R): Unit =
-        executorService.submit(new Runnable:
-          override def run(): Unit =
-            f; ())
-        ()
+      warmup(Executors.newFixedThreadPool(Runtime.getRuntime.availableProcessors - 1))
 
-      submit(Class.forName("sbt.internal.parser.SbtParserInit").getConstructor().newInstance())
-      submit(CorePlugin.projectSettings)
-      submit(IvyPlugin.projectSettings)
-      submit(JvmPlugin.projectSettings)
-      submit(() => executorService.shutdown())
+  private[internal] def warmup(executorService: ExecutorService): Unit =
+    def submit[R](f: => R): Unit =
+      executorService.submit(new Runnable:
+        override def run(): Unit =
+          f; ())
+      ()
+
+    submit(Class.forName("sbt.internal.parser.SbtParserInit").getConstructor().newInstance())
+    submit(CorePlugin.projectSettings)
+    submit(IvyPlugin.projectSettings)
+    submit(JvmPlugin.projectSettings)
+    executorService.shutdown()
