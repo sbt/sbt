@@ -22,7 +22,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.util.concurrent.{ ConcurrentLinkedQueue, TimeUnit }
 import sbt.internal.inc.PlainVirtualFileConverter
-import sbt.internal.util.StringVirtualFile1
+import sbt.internal.util.{ CacheFailure, StringVirtualFile1 }
 import sbt.util.{ Digest, DiskActionCacheStore, GetActionResultRequest }
 import scala.concurrent.duration.*
 import scala.jdk.CollectionConverters.*
@@ -132,6 +132,19 @@ object GrpcActionCacheStoreTest extends verify.BasicTestSuite:
     // No '=' at all remains an error.
     intercept[RuntimeException]:
       GrpcActionCacheStore.AuthCallCredentials(List("bogus")).pairs
+
+  test("A batch read missing a blob leaves the gRPC cache available"):
+    def classification(codes: Int*): CacheFailure =
+      val responses = codes.map: code =>
+        BatchReadBlobsResponse.Response
+          .newBuilder()
+          .setStatus(RpcStatus.newBuilder().setCode(code))
+          .build()
+      val error = scala.util.Try(GrpcActionCacheStore.requireAllRead(responses)).failed.get
+      RemoteCacheFailure.classify(error)
+    assert(classification(0, 5) == CacheFailure.Answered)
+    assert(classification(5, 5) == CacheFailure.Answered)
+    assert(classification(5, 14) == CacheFailure.Transient)
 
   test("A batch read with a failed blob fails instead of returning no paths"):
     def response(hash: String, code: Int) =
