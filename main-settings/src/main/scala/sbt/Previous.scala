@@ -17,6 +17,7 @@ import sbt.std.TaskExtra.*
 import sbt.util.StampedFormat
 import sjsonnew.JsonFormat
 
+import scala.collection.mutable
 import scala.util.control.NonFatal
 
 /**
@@ -71,10 +72,12 @@ object Previous:
   )
 
   private[sbt] class Key[T](val task: ScopedKey[Task[T]], val enclosing: AnyTaskKey):
-    override def equals(o: Any): Boolean = o match
-      case that: Key[?] => this.task == that.task && this.enclosing == that.enclosing
-      case _            => false
-    override def hashCode(): Int = (task.## * 31) ^ enclosing.##
+    override val hashCode: Int = (task.## * 31) ^ enclosing.##
+    override def equals(o: Any): Boolean =
+      (this eq o.asInstanceOf[AnyRef]) || (o match
+        case that: Key[?] =>
+          this.hashCode == that.hashCode && this.task == that.task && this.enclosing == that.enclosing
+        case _ => false)
     def cacheKey: AnyTaskKey =
       if task == enclosing then task.asInstanceOf[ScopedKey[Task[Any]]]
       else
@@ -88,14 +91,31 @@ object Previous:
 
   /** Records references to previous task value. This should be completely populated after settings finish loading. */
   private[sbt] final class References:
-    private var map = IMap.empty[Key, Referenced]
+    private type Snapshot =
+      (IMap[Key, Referenced], Map[AnyTaskKey, Vector[Key[Any]]], Set[AnyTaskKey])
+    private val refs = new mutable.HashMap[Key[Any], Referenced[Any]]
+    private var cachedSnapshot: Option[Snapshot] = None
 
     // TODO: this arbitrarily chooses a JsonFormat.
     // The need to choose is a fundamental problem with this approach, but this should at least make a stable choice.
-    def recordReference[T](key: Key[T], format: JsonFormat[T]): Unit = synchronized {
-      map = map.put(key, new Referenced(key, format))
-    }
-    def getReferences: IMap[Key, Referenced] = synchronized { map }
+    def recordReference[T](key: Key[T], format: JsonFormat[T]): Unit = synchronized:
+      refs.put(
+        key.asInstanceOf[Key[Any]],
+        new Referenced(key, format).asInstanceOf[Referenced[Any]]
+      )
+      cachedSnapshot = None
+    def getReferences: IMap[Key, Referenced] = snapshot._1
+
+    private[sbt] def snapshot: Snapshot =
+      synchronized:
+        cachedSnapshot.getOrElse:
+          val immutableMap = new IMap.IMap0[Key, Referenced](refs.toMap)
+          val reverseMap = refs.keys.toVector.groupBy(_.task.asInstanceOf[AnyTaskKey])
+          val enclosingKeys = refs.keysIterator.map(_.enclosing).toSet
+          val built = (immutableMap, reverseMap, enclosingKeys)
+          cachedSnapshot = Some(built)
+          built
+  end References
 
   /** Persists values of tasks t where there is some task referencing it via t.previous. */
   private[sbt] def complete(
@@ -103,32 +123,30 @@ object Previous:
       results: RMap[TaskId, Result],
       streams: Streams
   ): Unit =
-    val map = referenced.getReferences
-    val reverse = map.keys.groupBy(_.task)
-
-    // We first collect all of the successful tasks and write their scoped key into a map
-    // along with their values.
-    val successfulTaskResults = (
+    val (map, reverse, enclosingKeys) = referenced.snapshot
+    if reverse.nonEmpty then
+      val matched = new mutable.HashMap[AnyTaskKey, Any]
+      val succeededEnclosing = new mutable.HashSet[AnyTaskKey]
+      results.toSeq.foreach:
+        case (task: Task[?], Result.Value(v)) =>
+          task
+            .get(Def.taskDefinitionKey)
+            .asInstanceOf[Option[AnyTaskKey]]
+            .foreach: key =>
+              if reverse.contains(key) then matched.put(key, v)
+              if enclosingKeys.contains(key) then succeededEnclosing += key
+        case _ => ()
       for
-        case results.TPair(task: Task[?], Result.Value(v)) <- results.toTypedSeq
-        key <- task.get(Def.taskDefinitionKey).asInstanceOf[Option[AnyTaskKey]]
-      yield key -> v
-    ).toMap
-    // We then traverse the successful results and look up all of the referenced values for
-    // each of these tasks. This can be a many to one relationship if multiple tasks refer
-    // the previous value of another task. For each reference we find, we check if the task has
-    // been successfully evaluated. If so, we write it to the appropriate previous cache for
-    // the completed task.
-    for
-      (k, v) <- successfulTaskResults
-      keys <- reverse.get(k)
-      key <- keys if successfulTaskResults.contains(key.enclosing)
-      ref <- map.get(key)
-    do
-      val out = streams(key.cacheKey).cacheStoreFactory.make(StreamName)
-      try out.write(v)(using ref.stamped)
-      catch
-        case NonFatal(_) =>
+        (k, v) <- matched
+        keys <- reverse.get(k)
+        key <- keys if succeededEnclosing.contains(key.enclosing)
+        ref <- map.get(key)
+      do
+        val out = streams(key.cacheKey).cacheStoreFactory.make(StreamName)
+        try out.write(v)(using ref.stamped)
+        catch
+          case NonFatal(_) =>
+    end if
   end complete
   private[sbt] val scopedKeyAttribute = AttributeKey[AnyTaskKey](
     "previous-scoped-key-attribute",
