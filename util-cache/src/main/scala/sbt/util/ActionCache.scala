@@ -237,10 +237,18 @@ object ActionCache:
     end match
   end cache
 
-  private def hasNoStore(store: ActionCacheStore): Boolean =
+  private[sbt] def hasNoStore(store: ActionCacheStore): Boolean =
     store match
       case a: AggregateActionCacheStore => a.stores.isEmpty
       case _                            => false
+
+  private[sbt] def sameStores(a: ActionCacheStore, b: ActionCacheStore): Boolean =
+    (a eq b) || ((a, b) match
+      case (x: AggregateActionCacheStore, y: AggregateActionCacheStore) =>
+        x.stores.size == y.stores.size && x.stores.lazyZip(y.stores).forall(sameStores)
+      case (x: ReadOnlyCacheStore, y: ReadOnlyCacheStore) =>
+        sameStores(x.underlying, y.underlying)
+      case _ => false)
 
   /**
    * Retrieves the cached value or failure with a single cache lookup.
@@ -326,6 +334,93 @@ object ActionCache:
     getWithFailure(taskName = "", inputDigest, tags, config) match
       case Right(value) => Some(value._1)
       case Left(_)      => None
+
+  private final val maxRestoreBatchEntries = 64
+  private final val maxRestoreBatchBytes = 512L * 1024L
+
+  /** Restores prefetched results in bounded batches, returning decoded `(key, value)` pairs. */
+  private[sbt] def restoreBatch[K, O: JsonFormat](
+      entries: Seq[(K, ActionResult)],
+      config: BuildWideCacheConfiguration,
+  ): Vector[(K, O)] =
+    import config.{ cacheEventLog, logger, outputDirectory, store }
+    def blobKey(ref: HashedVirtualFileRef): (String, String) = (ref.id(), ref.contentHashStr())
+    def decode(result: ActionResult, syncedByKey: Map[(String, String), Path]): Option[O] =
+      try
+        val strOpt =
+          result.contents.headOption
+            .map(buf => StandardCharsets.UTF_8.decode(buf.duplicate()).toString)
+            .orElse:
+              result.outputFiles.headOption
+                .flatMap(r => syncedByKey.get(blobKey(r)))
+                .map(p => IO.read(p.toFile()))
+        strOpt.map: str =>
+          val value = Converter.fromJsonUnsafe[O](Parser.parseUnsafe(str))
+          cacheEventLog.append(ActionCacheEvent.Found(result.origin.getOrElse("unknown")))
+          value
+      catch
+        case NonFatal(e) =>
+          logger.debug(s"Ignoring cache retrieval failure, will recompute: ${e.getMessage}")
+          None
+
+    def restoreSingle(entry: (K, ActionResult)): Option[(K, O)] =
+      val (k, result) = entry
+      try
+        val found = store.findBlobs(result.outputFiles).iterator.map(blobKey).toSet
+        if !result.outputFiles.forall(r => found.contains(blobKey(r))) then None
+        else
+          val paths = store.syncBlobs(result.outputFiles, outputDirectory)
+          if paths.size != result.outputFiles.size then None
+          else
+            val synced = result.outputFiles.iterator.map(blobKey).zip(paths.iterator).toMap
+            decode(result, synced).map(k -> _)
+      catch
+        case NonFatal(e) =>
+          logger.debug(s"Ignoring cache retrieval failure, will recompute: ${e.getMessage}")
+          None
+
+    val valid = entries.iterator
+      .filter((_, res) => !res.exitCode.contains(failureExitCode) && res.outputFiles.nonEmpty)
+      .toVector
+    if valid.isEmpty || hasNoStore(store) then Vector.empty
+    else
+      try
+        val present = store.findBlobs(valid.flatMap(_._2.outputFiles)).iterator.map(blobKey).toSet
+        val complete =
+          valid.filter((_, res) => res.outputFiles.forall(r => present.contains(blobKey(r))))
+        chunkRestoreEntries(complete).flatMap: batch =>
+          try
+            val refs = batch.flatMap(_._2.outputFiles)
+            val paths = store.syncBlobs(refs, outputDirectory)
+            if paths.size != refs.size then batch.flatMap(restoreSingle)
+            else
+              val synced = refs.iterator.map(blobKey).zip(paths.iterator).toMap
+              batch.flatMap((k, res) => decode(res, synced).map(k -> _))
+          catch
+            case NonFatal(e) =>
+              logger.debug(s"Batched cache sync failed, falling back per entry: ${e.getMessage}")
+              batch.flatMap(restoreSingle)
+      catch
+        case NonFatal(e) =>
+          logger.debug(s"Batched cache restore failed, falling back per entry: ${e.getMessage}")
+          valid.flatMap(restoreSingle)
+    end if
+  end restoreBatch
+
+  private[sbt] def chunkRestoreEntries[K](
+      entries: Vector[(K, ActionResult)]
+  ): Vector[Vector[(K, ActionResult)]] =
+    val (done, current, _) =
+      entries.foldLeft(
+        (Vector.empty[Vector[(K, ActionResult)]], Vector.empty[(K, ActionResult)], 0L)
+      ):
+        case ((acc, cur, bytes), entry) =>
+          val entryBytes = entry._2.outputFiles.iterator.map(_.sizeBytes()).sum
+          if cur.nonEmpty &&
+            (cur.size >= maxRestoreBatchEntries || bytes + entryBytes > maxRestoreBatchBytes)
+          then (acc :+ cur, Vector(entry), entryBytes)
+          else (acc, cur :+ entry, bytes + entryBytes)
+    if current.nonEmpty then done :+ current else done
 
   /**
    * Checks if the ActionResult exists in the cache.
