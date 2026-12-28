@@ -183,6 +183,18 @@ public class ForkTestMain {
     }
   }
 
+  public static class ForkTestSummary implements Serializable {
+    public long id;
+    public String name;
+    public String summary;
+
+    public ForkTestSummary(long id, String name, String summary) {
+      this.id = id;
+      this.name = name;
+      this.summary = summary;
+    }
+  }
+
   // -----------------------------------------------------------------------------
 
   public static final class ForkError extends Exception {
@@ -381,6 +393,17 @@ public class ForkTestMain {
       this.originalOut.flush();
     }
 
+    private void writeTestSummary(final String name, final String summary) {
+      ForkTestSummary info = new ForkTestSummary(this.id, name, summary == null ? "" : summary);
+      String params = this.gson.toJson(info, ForkTestSummary.class);
+      String notification =
+          String.format(
+              "{ \"jsonrpc\": \"2.0\", \"method\": \"testSummary\", \"params\": %s, \"re\": %d }",
+              params, this.id);
+      this.originalOut.println(notification);
+      this.originalOut.flush();
+    }
+
     private int defaultParallelism() {
       return 2;
     }
@@ -437,6 +460,7 @@ public class ForkTestMain {
                       test.selectors()));
           }
         }
+        if (filteredTests.isEmpty()) continue;
         final Runner runner = framework.runner(frameworkArgs, remoteFrameworkArgs, classLoader);
         final Task[] tasks = runner.tasks(filteredTests.toArray(new TaskDef[filteredTests.size()]));
         logDebug(
@@ -453,7 +477,7 @@ public class ForkTestMain {
 
         runTestTasks(executor, tasks, loggers);
 
-        runner.done();
+        writeTestSummary(framework.name(), runner.done());
 
         Runtime.getRuntime().removeShutdownHook(callDoneOnShutdown);
       }

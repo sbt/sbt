@@ -1239,6 +1239,24 @@ object Defaults extends BuildCommon with DefExtra:
       val log = streams.value.log
       testFrameworks.value.flatMap(f => f.create(loader, log).map(x => (f, x))).toMap
     },
+    discoveredTestFrameworks := Def.uncached(
+      (Def
+        .taskIf:
+          if fork.value then ForkedTestFrameworks.task.value
+          else loadedTestFrameworks.value
+        )
+        .value
+    ),
+    testFrameworksAndLoader := Def.uncached(
+      (Def
+        .taskIf:
+          if fork.value && (test / testGrouping).value
+              .forall(_.runPolicy.isInstanceOf[Tests.SubProcess])
+          then (discoveredTestFrameworks.value, ClassLoader.getPlatformClassLoader)
+          else (loadedTestFrameworks.value, testLoader.value)
+        )
+        .value
+    ),
     definedTests := Def.uncached(detectTests.value),
     definedTestNames := definedTests
       .map(_.map(_.name).distinct)
@@ -1258,8 +1276,7 @@ object Defaults extends BuildCommon with DefExtra:
         Tags.effectiveLimit(concurrentRestrictions.value, Tags.ForkedTestGroup, 12)
       (
         test / streams,
-        loadedTestFrameworks,
-        testLoader,
+        testFrameworksAndLoader,
         (test / testGrouping),
         (test / testExecution),
         (test / fullClasspath),
@@ -1268,11 +1285,11 @@ object Defaults extends BuildCommon with DefExtra:
         (classLoaderLayeringStrategy),
         thisProject,
         fileConverter,
-      ).flatMapN { (s, lt, tl, gp, ex, cp, fp, jo, clls, thisProj, c) =>
+      ).flatMapN { (s, ftl, gp, ex, cp, fp, jo, clls, thisProj, c) =>
         allTestGroupsTask(
           s,
-          lt,
-          tl,
+          ftl._1,
+          ftl._2,
           gp,
           ex,
           cp,
@@ -1312,20 +1329,20 @@ object Defaults extends BuildCommon with DefExtra:
         // task name on its way out so error reporting has it to show.
         case e: TestsFailedException if e.taskName.isEmpty =>
           throw new TestsFailedException(taskName, e.testOutput)
-      finally close(testLoader.value)
+      finally close(testFrameworksAndLoader.value._2)
       end try
     },
     testSelected := {
       try inputTests(testSelected).evaluated
-      finally close(testLoader.value)
+      finally close(testFrameworksAndLoader.value._2)
     },
     testOnly := {
       try inputTests(testSelected).evaluated
-      finally close(testLoader.value)
+      finally close(testFrameworksAndLoader.value._2)
     },
     testQuick := {
       try inputTests(testQuick).evaluated
-      finally close(testLoader.value)
+      finally close(testFrameworksAndLoader.value._2)
     },
     test := testQuick.evaluated,
   )
@@ -1542,10 +1559,11 @@ object Defaults extends BuildCommon with DefExtra:
         case Tests.Listeners(ls) => ls.collect { case r: TestStatusReporter => r }
         case _                   => Nil
       val newConfig = config.copy(options = modifiedOpts)
+      val (frameworks, loader) = testFrameworksAndLoader.value
       val output = allTestGroupsTask(
         s,
-        loadedTestFrameworks.value,
-        testLoader.value,
+        frameworks,
+        loader,
         testGrouping.value,
         newConfig,
         fullClasspath.value,
@@ -1837,9 +1855,16 @@ object Defaults extends BuildCommon with DefExtra:
               )
             }
       }
-      val summaries =
+      val local =
         runners.map: (tf, r) =>
           Tests.Summary(frameworks(tf).name, r.done())
+      val summaries =
+        (local ++ out.summaries)
+          .groupMapReduce(_.name)(_.summaryText)((a, b) =>
+            if a.isEmpty then b else if b.isEmpty then a else s"$a\n$b"
+          )
+          .map(Tests.Summary(_, _))
+          .toSeq
       out.copy(summaries = summaries)
     }
     // Def.value[Task[Tests.Output]] {
@@ -1848,7 +1873,9 @@ object Defaults extends BuildCommon with DefExtra:
 
   def detectTests: Initialize[Task[Seq[TestDefinition]]] =
     Def.task {
-      Tests.discover(loadedTestFrameworks.value.values.toList, compile.value, streams.value.log)._1
+      Tests
+        .discover(discoveredTestFrameworks.value.values.toList, compile.value, streams.value.log)
+        ._1
     }
   def defaultRestrictions: Initialize[Seq[Tags.Rule]] =
     Def.setting {

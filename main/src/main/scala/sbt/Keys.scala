@@ -408,6 +408,8 @@ object Keys {
   // Test Keys
   val testLoader = taskKey[ClassLoader]("Provides the class loader used for testing.").withRank(DTask)
   val loadedTestFrameworks = taskKey[Map[TestFramework, Framework]]("Loads Framework definitions from the test loader.").withRank(DTask)
+  private[sbt] val discoveredTestFrameworks = taskKey[Map[TestFramework, Framework]]("Test frameworks for discovery; loaded in a worker JVM when forked.").withRank(Invisible)
+  private[sbt] val testFrameworksAndLoader = taskKey[(Map[TestFramework, Framework], ClassLoader)]("Test frameworks and loader for running tests.").withRank(Invisible)
   @transient
   val definedTests = taskKey[Seq[TestDefinition]]("Provides the list of defined tests.").withRank(BMinusTask)
   val definedTestNames = taskKey[Seq[String]]("Provides the set of defined test names.").withRank(BMinusTask)

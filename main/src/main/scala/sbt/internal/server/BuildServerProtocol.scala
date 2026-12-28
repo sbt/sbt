@@ -1047,7 +1047,7 @@ object BuildServerProtocol:
     Keys.definedTests.?.value match
       case None              => Vector.empty
       case Some(definitions) =>
-        val frameworks: Seq[Framework] = Keys.loadedTestFrameworks.?.value
+        val frameworks: Seq[Framework] = Keys.discoveredTestFrameworks.?.value
           .map(_.values.toSeq)
           .getOrElse(Seq.empty)
 

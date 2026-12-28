@@ -1,0 +1,6 @@
+> set scala3Forked / Test / javaOptions += "-XX:+NonExistentFlagForDiscoveryCheck"
+> scala3Forked/Test/definedTests
+> set scala3Forked / Test / javaOptions := Nil
+> testFull
+> test
+> scala3Forked/testOnly Scala3Suite
