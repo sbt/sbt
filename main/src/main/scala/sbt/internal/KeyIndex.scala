@@ -15,6 +15,7 @@ import sbt.internal.util.complete.DefaultParsers.validID
 import sbt.internal.util.Types.some
 import sbt.internal.util.{ AttributeKey, Relation }
 import sbt.librarymanagement.Configuration
+import scala.collection.mutable
 
 object KeyIndex:
   def empty: ExtendableKeyIndex = new KeyIndex0(emptyBuildIndex)
@@ -24,8 +25,7 @@ object KeyIndex:
       projects: Map[URI, Set[String]],
       configurations: Map[String, Seq[Configuration]]
   ): ExtendableKeyIndex =
-    import scala.collection.parallel.CollectionConverters.*
-    known.par.foldLeft(base(projects, configurations)) { _.add(_) }
+    buildIndex(known, projects, configurations)
 
   def aggregate(
       known: Set[ScopedKey[?]],
@@ -33,30 +33,105 @@ object KeyIndex:
       projects: Map[URI, Set[String]],
       configurations: Map[String, Seq[Configuration]]
   ): ExtendableKeyIndex =
-    Aggregation
-      .reverseAggregate(known.filter(k => validID(k.key.label)), extra)
-      .foldLeft(base(projects, configurations))(_.add(_))
+    val aggregated =
+      Aggregation.reverseAggregate(known.filter(k => validID(k.key.label)), extra)
+    buildIndex(aggregated, projects, configurations)
 
-  private def base(
+  private def buildIndex(
+      known: Iterable[ScopedKey[?]],
       projects: Map[URI, Set[String]],
       configurations: Map[String, Seq[Configuration]]
   ): ExtendableKeyIndex =
-    val data =
-      for (uri, ids) <- projects
-      yield
-        val data = ids map { id =>
-          val configs = configurations.getOrElse(id, Seq())
-          val configIdentToName = configs.map(config => config.id -> config.name).toMap
-          val configNameToIdent = configs.map(config => config.name -> config.id).toMap
-          Option(id) -> new ConfigIndex(
-            Map.empty,
-            configIdentToName,
-            configNameToIdent,
-            emptyAKeyIndex
-          )
-        }
-        Option(uri) -> new ProjectIndex(data.toMap)
-    new KeyIndex0(new BuildIndex(data))
+    val builds =
+      new mutable.HashMap[Option[URI], mutable.HashMap[Option[String], ConfigIndexBuilder]]
+    projects.foreach: (uri, ids) =>
+      val projMap = new mutable.HashMap[Option[String], ConfigIndexBuilder]
+      ids.foreach: id =>
+        val configs = configurations.getOrElse(id, Seq())
+        val identToName = new mutable.HashMap[String, String]
+        val nameToIdent = new mutable.HashMap[String, String]
+        configs.foreach: config =>
+          identToName.put(config.id, config.name)
+          nameToIdent.put(config.name, config.id)
+        projMap.put(Option(id), new ConfigIndexBuilder(identToName, nameToIdent))
+      builds.put(Option(uri), projMap)
+
+    known.foreach: scoped =>
+      if validID(scoped.key.label) then
+        val (build, project) = scopeParts(scoped.scope.project.toOption)
+        val projMap = builds.getOrElseUpdate(build, new mutable.HashMap)
+        val confBuilder = projMap.getOrElseUpdate(
+          project,
+          new ConfigIndexBuilder(new mutable.HashMap, new mutable.HashMap)
+        )
+        confBuilder.add(scoped.scope.config.toOption, scoped.scope.task.toOption, scoped.key)
+
+    val builtData = builds.iterator
+      .map: (uri, projMap) =>
+        val projData = projMap.iterator.map((id, cb) => id -> cb.build()).toMap
+        uri -> new ProjectIndex(projData)
+      .toMap
+    new KeyIndex0(new BuildIndex(builtData))
+  end buildIndex
+
+  private def scopeParts(proj: Option[Reference]): (Option[URI], Option[String]) =
+    proj match
+      case Some(ProjectRef(uri, id)) => (Some(uri), Some(id))
+      case Some(BuildRef(uri))       => (Some(uri), None)
+      case _                         => (None, None)
+
+  private final class AKeyIndexBuilder:
+    private val forward = new mutable.HashMap[Option[AttributeKey[?]], mutable.HashSet[String]]
+    private val reverse = new mutable.HashMap[String, mutable.HashSet[Option[AttributeKey[?]]]]
+
+    def add(task: Option[AttributeKey[?]], key: AttributeKey[?]): Unit =
+      val label = key.label
+      forward.getOrElseUpdate(task, new mutable.HashSet) += label
+      reverse.getOrElseUpdate(label, new mutable.HashSet) += task
+
+    def build(): AKeyIndex =
+      if forward.isEmpty then emptyAKeyIndex
+      else
+        val fwd = forward.iterator.map((k, v) => k -> v.toSet).toMap
+        val rev = reverse.iterator.map((k, v) => k -> v.toSet).toMap
+        new AKeyIndex(Relation.make(fwd, rev))
+  end AKeyIndexBuilder
+
+  private final class ConfigIndexBuilder(
+      private val configIdentToName: mutable.HashMap[String, String],
+      private val configNameToIdent: mutable.HashMap[String, String]
+  ):
+    private val data = new mutable.HashMap[String, (String, AKeyIndexBuilder)]
+    private val noConfigKeys = new AKeyIndexBuilder
+
+    def add(config: Option[ConfigKey], task: Option[AttributeKey[?]], key: AttributeKey[?]): Unit =
+      config match
+        case Some(c) =>
+          val (configIdent, ki) = data.get(c.name) match
+            case Some(existing) => existing
+            case None           =>
+              val ident = Scope.guessConfigIdent(c.name)
+              val entry = (ident, new AKeyIndexBuilder)
+              data.put(c.name, entry)
+              if !configNameToIdent.contains(c.name) then configNameToIdent.put(c.name, ident)
+              entry
+          configIdentToName.put(configIdent, c.name)
+          ki.add(task, key)
+        case None =>
+          noConfigKeys.add(task, key)
+
+    def build(): ConfigIndex =
+      val builtData = data.iterator
+        .map:
+          case (k, (_, ki)) => k -> ki.build()
+        .toMap
+      new ConfigIndex(
+        builtData,
+        configIdentToName.toMap,
+        configNameToIdent.toMap,
+        noConfigKeys.build()
+      )
+  end ConfigIndexBuilder
 
   def combine(indices: Seq[KeyIndex]): KeyIndex = new KeyIndex:
     def buildURIs = concat(_.buildURIs)
