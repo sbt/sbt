@@ -92,12 +92,21 @@ object ScriptedPlugin extends AutoPlugin:
     scriptedDependencies := Def.uncached {
       def use[A](@deprecated("unused", "") x: A*): Unit = () // avoid unused warnings
       val analysis = (Test / Keys.compile).value
-      val pub = publishLocal.all(ScopeFilter(projects = inDependencies(ThisProject))).value
+      val pub = scriptedPublishTask.value
       use(analysis, pub)
     },
     scripted := scriptedTask.evaluated,
     scripted / watchTriggers += Glob(sbtTestDirectory.value, RecursiveGlob)
   )
+
+  private def isolatesPublishing: Initialize[Boolean] =
+    Def.setting(scriptedSbt.value == sbtVersion.value)
+
+  private def scriptedPublishTask: Initialize[Task[Seq[Unit]]] =
+    val deps = ScopeFilter(projects = inDependencies(ThisProject))
+    Def.taskIf:
+      if isolatesPublishing.value then scriptedPublishLocal.all(deps).value
+      else publishLocal.all(deps).value
 
   private[sbt] def scriptedTestsTask: Initialize[Task[AnyRef]] =
     Def.task {
@@ -172,13 +181,17 @@ object ScriptedPlugin extends AutoPlugin:
     Def.inputTask {
       val args = scriptedParser(sbtTestDirectory.value).parsed
       Def.unit(scriptedDependencies.value)
+      val repoOpt =
+        if isolatesPublishing.value then
+          List(s"-Dsbt.scripted.repository=${scriptedRepository.value.getAbsolutePath}")
+        else Nil
       scriptedRun.value.run(
         sbtTestDirectory.value,
         scriptedBufferLog.value,
         args.toList.asJava,
         sbtLauncher.value,
         Fork.javaCommand((scripted / javaHome).value, "java").getAbsolutePath,
-        scriptedLaunchOpts.value.toList.asJava,
+        (repoOpt ++ scriptedLaunchOpts.value).asJava,
         new java.util.ArrayList[File](),
         scriptedParallelInstances.value,
         scriptedKeepTempDirectory.value,

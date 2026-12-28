@@ -1,0 +1,4 @@
+$ copy-file test-files/plugins.sbt src/sbt-test/group/demo/project/plugins.sbt
+$ copy-file test-files/test src/sbt-test/group/demo/test
+> scripted
+> checkIsolated
