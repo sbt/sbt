@@ -64,6 +64,7 @@ object Keys {
   val persistTraceLevel = settingKey[Int]("The amount of stack trace persisted.").withRank(CSetting)
   val showSuccess = settingKey[Boolean]("If true, displays a success message after running a command successfully.").withRank(CSetting)
   val showTiming = settingKey[Boolean]("If true, the command success message includes the completion time.").withRank(CSetting)
+  @deprecated("will be removed", "2.1.5")
   val timingFormat = settingKey[java.text.DateFormat]("The format used for displaying the completion time.").withRank(CSetting)
   @transient
   val extraAppenders = settingKey[AppenderSupplier]("A function that provides additional loggers for a given setting.").withRank(DSetting)
