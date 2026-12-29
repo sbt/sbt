@@ -8,38 +8,19 @@
 
 package sbt.internal.util
 
-import java.io.{ ByteArrayInputStream, IOException, InputStream }
+import java.io.{ IOException, InputStream }
 import java.util.concurrent.TimeUnit
 import verify.BasicTestSuite
 
 /**
- * Separates cancellation/closure outcomes from owned-worker cleanup with explicit gates.
- * Completed reads must release ownership before their caller thread is reused.
+ * Separates closure outcomes from owned-worker cleanup with explicit gates.
+ * Every way a source can end must wake its waiting readers and stop its worker.
  */
 object TerminalInputLifecycleSpec extends BasicTestSuite:
   private def withFixture[A](body: InputTestFixture => A): A =
     val fixture = new InputTestFixture
     try body(fixture)
     finally fixture.close()
-
-  test("cancel reaches the active waiter and leaves later input available") {
-    withFixture { f =>
-      val entered = f.gate()
-      val release = f.gate()
-      val stream = f.stream(new InputStream:
-        override def read(): Int =
-          entered.countDown()
-          release.await()
-          105)
-
-      val reader = f.start(intercept[InterruptedException](stream.read()))
-      f.await(entered)
-      f.run(stream.cancel())
-      reader.result()
-      release.countDown()
-      Predef.assert(f.run(stream.read()) == 105)
-    }
-  }
 
   for interruptedCloser <- List(false, true) do
     test(s"close wakes a parked reader with interrupted closer = $interruptedCloser") {
@@ -78,33 +59,6 @@ object TerminalInputLifecycleSpec extends BasicTestSuite:
       stream.close()
       Predef.assert(stream.executor.isShutdown)
       Predef.assert(stream.executor.awaitTermination(5, TimeUnit.SECONDS))
-    }
-  }
-
-  test("cancel after completion does not interrupt the caller's next activity") {
-    withFixture { f =>
-      val stream = f.stream(new ByteArrayInputStream(Array[Byte](105)))
-      val completed = f.gate()
-      val next = f.gate()
-
-      val reader = f.start {
-        Predef.assert(stream.read() == 105)
-        completed.countDown()
-        f.await(next)
-        Predef.assert(!Thread.currentThread().isInterrupted)
-      }
-      f.await(completed)
-      f.run(stream.cancel())
-      next.countDown()
-      reader.result()
-    }
-  }
-
-  test("cancel without an active read does not close the stream") {
-    withFixture { f =>
-      val stream = f.stream(new ByteArrayInputStream(Array[Byte](105)))
-      f.run(stream.cancel())
-      Predef.assert(f.run(stream.read()) == 105)
     }
   }
 

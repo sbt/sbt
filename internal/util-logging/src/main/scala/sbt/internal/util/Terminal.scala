@@ -582,7 +582,6 @@ object Terminal:
 
     private val buffer = new LinkedBlockingQueue[Integer]
     private val closed = new AtomicBoolean(false)
-    private val readThread = new AtomicReference[Thread]
     private val readLock = new ReentrantLock
     private val closeNotified = new AtomicBoolean(false)
     private val readFailure = new AtomicReference[Throwable]
@@ -626,13 +625,7 @@ object Terminal:
     def read(result: LinkedBlockingQueue[Integer]): Unit =
       if !readLock.tryLock() then readLock.lockInterruptibly()
       try
-        val registered = readThread.synchronized {
-          if closed.get then false
-          else
-            readThread.set(Thread.currentThread)
-            true
-        }
-        if registered then
+        if !closed.get then
           def checkFailure(value: Integer): Integer =
             if value == -1 && readFailure.get != null then throw readFailure.get
             value
@@ -651,11 +644,7 @@ object Terminal:
               case b =>
                 // poll consumed this byte; use noninterruptible add and discard its true result.
                 Util.ignoreResult(result.add(b))
-          finally
-            readThread.synchronized {
-              readQueue.clear()
-              readThread.set(null)
-            }
+          finally readQueue.clear()
         end if
       finally readLock.unlock()
       end try
@@ -667,11 +656,6 @@ object Terminal:
       result.poll match
         case null => -1
         case i    => i.toInt
-
-    def cancel(): Unit = readThread.synchronized {
-      Option(readThread.get).foreach(_.interrupt())
-      readQueue.clear()
-    }
 
     override def available(): Int =
       buffer.size
