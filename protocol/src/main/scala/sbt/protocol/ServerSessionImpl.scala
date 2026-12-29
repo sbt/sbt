@@ -21,6 +21,7 @@ import sbt.internal.langserver.codec.JsonProtocol.given
 import sbt.internal.protocol.codec.JsonRPCProtocol.given
 import sbt.internal.protocol.*
 import sbt.internal.util.JoinThread.*
+import sbt.internal.util.Util
 import sjsonnew.{ JsonReader, JsonWriter }
 import sjsonnew.support.scalajson.unsafe.{ CompactPrinter, Converter }
 import scala.util.{ Failure, Success, Try }
@@ -181,9 +182,15 @@ private[sbt] class ServerSessionImpl(
   override def sendCommand(command: CommandMessage): Try[Unit] =
     sendJsonRpcRaw(Serialization.serializeCommandAsJsonMessage(command))
 
-  /** Sends a raw JSON-RPC message string over the wire. */
+  /**
+   * Sends a raw JSON-RPC message string over the wire. A failed write can leave a partial frame,
+   * so the socket is closed before a waiting sender can append to it.
+   */
   private def sendJsonRpcRaw(message: String): Try[Unit] =
-    Try(JsonRpcWriter.write(out, message))
+    out.synchronized:
+      Try(JsonRpcWriter.write(out, message)).recoverWith: error =>
+        Util.ignoreResult(Try(socket.close()))
+        Failure(error)
 
   override def sendJsonRpcAwaitResult[R: JsonReader]: ServerSession.SendAwaitResult[R] =
     new ServerSession.SendAwaitResult[R]:

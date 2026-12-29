@@ -9,12 +9,21 @@
 package sbt.protocol
 
 import java.io.{ IOException, OutputStream }
-import java.net.{ InetAddress, ServerSocket, Socket }
+import java.net.{
+  InetAddress,
+  ServerSocket,
+  Socket,
+  StandardProtocolFamily,
+  UnixDomainSocketAddress
+}
+import java.nio.ByteBuffer
+import java.nio.channels.{ Channels, ServerSocketChannel }
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.concurrent.{ LinkedBlockingQueue, TimeUnit }
 import java.util.concurrent.atomic.AtomicBoolean
 import scala.util.{ Try, Using }
 import sbt.internal.protocol.*
+import sbt.io.IO
 import sjsonnew.BasicJsonProtocol.given
 import sjsonnew.support.scalajson.unsafe.Converter
 import verify.BasicTestSuite
@@ -90,6 +99,32 @@ object ServerSessionWriteSpec extends BasicTestSuite:
         sent != null && sent.failed.toOption.exists(_.isInstanceOf[IOException]),
         s"Write after closure: $sent"
       )
+
+  // The peer reads one byte and stops, so a payload larger than the socket buffer must block halfway.
+  test("an interrupted send closes the connection instead of corrupting the next frame"):
+    IO.withTemporaryDirectory: dir =>
+      val path = dir.toPath.resolve("json.sock")
+      Using.resource(ServerSocketChannel.open(StandardProtocolFamily.UNIX)): server =>
+        server.bind(UnixDomainSocketAddress.of(path))
+        Using.resource(new ServerSessionImpl(ClientSocket.unixSocket(path))): session =>
+          Using.resource(server.accept()): peer =>
+            val result = new LinkedBlockingQueue[Try[Unit]]
+            val large = "\"" + "a" * 4000000 + "\""
+
+            Using.resource(
+              new Task(result.add(session.sendJsonRpcNotificationRaw("large", large)))
+            ): sender =>
+              assert(peer.read(ByteBuffer.allocate(1)) == 1)
+              sender.thread.interrupt()
+
+              val sent = result.poll(10, TimeUnit.SECONDS)
+              assert(sent != null && sent.isFailure, s"Interrupted send: $sent")
+
+            // Nothing may follow the partial frame: the peer still expects the rest of its body.
+            Using.resource(new Task(assert(session.sendCommand(command).isFailure)))(_ => ())
+            val rest = Channels.newInputStream(peer).readAllBytes()
+            assert(rest.length < large.length)
+            assert(!new String(rest, UTF_8).contains("~marker"))
 
   private def parsed(bytes: Seq[Byte]): JsonRpcMessage =
     Serialization.deserializeJsonMessage(bytes).fold(error => sys.error(error), identity)
