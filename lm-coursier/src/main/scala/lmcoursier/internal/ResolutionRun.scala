@@ -40,6 +40,65 @@ object ResolutionRun:
         CoursierEnv.mavenHomeFallback.read()
       )
 
+  private val GcpCentralSource = "https://repo1.maven.org/maven2"
+  private val GcpCentralDest = "https://maven-central.storage-download.googleapis.com/maven2"
+
+  /**
+   * The GCP mirror of Maven Central, tried only after a 429 so a rate-limited
+   * central falls back to a mirror instead of failing the build.
+   */
+  private val GcpCentralMirror = s"maven:$GcpCentralDest=$GcpCentralSource"
+
+  /**
+   * Mirrors applied on retry after HTTP 429: the built-in GCP central mirror
+   * (disable with `coursier.fallback.gcp=false`) plus `coursier.fallback-mirrors`
+   * `dest=source` specs separated by `;`.
+   */
+  def fallbackMirrors: Seq[Mirror] = fallbackMirrorsFor(sys.props.toMap)
+
+  private[internal] def fallbackMirrorsFor(props: Map[String, String]): Seq[Mirror] =
+    val gcp =
+      if props.get("coursier.fallback.gcp").forall(_.toLowerCase == "true") then
+        Mirror.parse(GcpCentralMirror).toSeq
+      else Nil
+    val extra = props
+      .get("coursier.fallback-mirrors")
+      .toSeq
+      .flatMap(_.split(";"))
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .flatMap: spec =>
+        Mirror.parse(spec) match
+          case Right(m) => Seq(m)
+          case Left(e)  =>
+            throw new IllegalArgumentException(s"Invalid coursier.fallback-mirrors: $e")
+    gcp ++ extra
+
+  /**
+   * Source-root to dest-root pairs for the fallback mirrors, used to rewrite
+   * artifact URLs when a download (rather than a resolution) is rate-limited.
+   */
+  def fallbackUrlMappings: Seq[(String, String)] = fallbackUrlMappingsFor(sys.props.toMap)
+
+  private[internal] def fallbackUrlMappingsFor(props: Map[String, String]): Seq[(String, String)] =
+    val gcp =
+      if props.get("coursier.fallback.gcp").forall(_.toLowerCase == "true") then
+        Seq((GcpCentralSource, GcpCentralDest))
+      else Nil
+    val extra = props
+      .get("coursier.fallback-mirrors")
+      .toSeq
+      .flatMap(_.split(";"))
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .flatMap: spec =>
+        val body = spec.stripPrefix("maven:").stripPrefix("tree:")
+        body.split("=", 2) match
+          case Array(dest, sources) =>
+            sources.split(";").map(_.trim).filter(_.nonEmpty).map((_, dest.stripSuffix("/")))
+          case _ => Nil
+    gcp ++ extra
+
   private[lmcoursier] def mavenSettingsMirrors(
       mavenSettings: EnvValues,
       mavenHome: EnvValues,
@@ -118,7 +177,7 @@ object ResolutionRun:
     if verbosityLevel >= 2 then log.info(initialMessage)
 
     @nowarn
-    val resolveTask: Resolve[Task] =
+    def resolveWith(mirrors: Seq[Mirror]): Resolve[Task] =
       Resolve()
         .copy(
           // re-using various caches from a resolution of a configuration we extend
@@ -129,7 +188,7 @@ object ResolutionRun:
           },
           boms = params.boms,
           repositories = repositories,
-          mirrors = defaultMirrors,
+          mirrors = mirrors,
           resolutionParams = params.params
             .addForceVersion(
               (if isSandboxConfig then Nil
@@ -157,19 +216,26 @@ object ResolutionRun:
 
       def retry(
           attempt: Int,
-          waitOnError: FiniteDuration
+          waitOnError: FiniteDuration,
+          fallbackActive: Boolean
       ): Task[Either[ResolutionError, Resolution]] =
-        resolveTask.io.attempt
+        val mirrors = if fallbackActive then defaultMirrors ++ fallbackMirrors else defaultMirrors
+        resolveWith(mirrors).io.attempt
           .flatMap {
             case Left(e: ResolutionError) =>
-              if isTransientResolutionError(e) then
+              if !fallbackActive && isRateLimited(e) && fallbackMirrors.nonEmpty then
+                log.warn(
+                  "Dependency resolution was rate-limited (HTTP 429); retrying via fallback mirror"
+                )
+                retry(attempt, waitOnError, fallbackActive = true)
+              else if isTransientResolutionError(e) then
                 if attempt + 1 >= maxAttempts then
                   log.error(s"Failed, maximum iterations ($maxAttempts) reached")
                   Task.point(Left(e))
                 else
                   log.warn(s"Attempt ${attempt + 1} failed: $e")
                   Task.completeAfter(retryScheduler, waitOnError).flatMap { _ =>
-                    retry(attempt + 1, waitOnError * 2)
+                    retry(attempt + 1, waitOnError * 2, fallbackActive)
                   }
               else Task.point(Left(e))
             case Left(ex) =>
@@ -177,8 +243,9 @@ object ResolutionRun:
             case Right(value) =>
               Task.point(Right(value))
           }
+      end retry
 
-      retry(0, period).unsafeRun()(using resolveTask.cache.ec)
+      retry(0, period, fallbackActive = false).unsafeRun()(using params.cache.ec)
     end finalResult
 
     finalResult match
@@ -289,4 +356,12 @@ object ResolutionRun:
 
   private def isServerError(err: CantDownloadModule): Boolean =
     err.perRepositoryErrors.exists(_.contains("Server returned HTTP response code: 5"))
+
+  private[internal] def isRateLimited(e: ResolutionError): Boolean =
+    e.errors.exists {
+      case err: CantDownloadModule =>
+        err.perRepositoryErrors.exists: msg =>
+          msg.contains("(HTTP 429)") || msg.contains("response code: 429")
+      case _ => false
+    }
 end ResolutionRun
