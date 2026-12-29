@@ -53,7 +53,8 @@ class ServerSysPropsTest extends AnyFunSuite:
    */
   private def withServer(
       sysProps: Seq[String],
-      optionsFor: Option[File] = None // scruff: ignore(no_default_param)
+      optionsFor: Option[File] = None, // scruff: ignore(no_default_param)
+      env: Map[String, String] = Map.empty // scruff: ignore(no_default_param)
   )(f: (File, scala.sys.process.Process) => Unit): Unit =
     val base: Path = Files.createTempDirectory("sbt-sysprops")
     val buildDir = base.toFile / testDirectory
@@ -72,7 +73,7 @@ class ServerSysPropsTest extends AnyFunSuite:
         )
         .withEnvVars(
           Map(
-            sysPropsEnv -> NetworkClient.recordedSysProps(sysProps),
+            sysPropsEnv -> NetworkClient.recordedSysProps(sysProps, env),
             sysPropsPortfileEnv -> portfile(optionsFor.getOrElse(buildDir)).getCanonicalPath,
           )
         ),
@@ -98,6 +99,13 @@ class ServerSysPropsTest extends AnyFunSuite:
 
   /** Runs the thin client, returning its exit code and everything it logged. */
   private def client(baseDirectory: File, args: String*): (Int, String) =
+    clientWithEnv(baseDirectory, Map.empty, args*)
+
+  private def clientWithEnv(
+      baseDirectory: File,
+      env: Map[String, String],
+      args: String*
+  ): (Int, String) =
     val cos = new CachingOutputStream
     val out = new PrintStream(cos, true)
     try
@@ -109,7 +117,8 @@ class ServerSysPropsTest extends AnyFunSuite:
         ,
         out,
         out,
-        false
+        false,
+        env
       )
       (code, cos.text)
     finally
@@ -117,6 +126,7 @@ class ServerSysPropsTest extends AnyFunSuite:
       args.foreach { a =>
         if a.startsWith("-D") then System.clearProperty(a.drop(2).takeWhile(_ != '='))
       }
+  end clientWithEnv
 
   private def exited(process: scala.sys.process.Process): Boolean =
     val deadline = System.nanoTime + 60L * 1000000000L
@@ -302,6 +312,44 @@ class ServerSysPropsTest extends AnyFunSuite:
         assert(process.isAlive(), log)
         assert(!log.contains("hunter2") && !log.contains("hunter3"), log)
       finally System.clearProperty("sbt.server.autorestart")
+    }
+  }
+
+  test("the server records coursier env without its value") {
+    withServer(Nil, env = Map("COURSIER_MIRRORS" -> "/secret/m.properties")) { (buildDir, _) =>
+      val recorded = IO.read(portfile(buildDir))
+      assert(recorded.contains("env:COURSIER_MIRRORS="), recorded)
+      assert(!recorded.contains("/secret/m.properties"), recorded)
+    }
+  }
+
+  test("matching coursier mirror env keeps the running server") {
+    withServer(Nil, env = Map("COURSIER_MIRRORS" -> "/m.properties")) { (buildDir, process) =>
+      val (code, log) =
+        clientWithEnv(buildDir, Map("COURSIER_MIRRORS" -> "/m.properties"), "willSucceed")
+      assert(code == 0, log)
+      assert(process.isAlive(), s"the server was restarted over unchanged env: $log")
+    }
+  }
+
+  test("a client that drops coursier mirror env restarts the server") {
+    withServer(Nil, env = Map("COURSIER_MIRRORS" -> "/m.properties")) { (buildDir, process) =>
+      val (_, log) = client(buildDir, s"--sbt-script=${deadScript()}", "compile")
+      assert(log.contains("restarting it"), log)
+      assert(log.contains("dropped: env:COURSIER_MIRRORS"), log)
+      assert(exited(process), s"the server kept running with the env of an older client: $log")
+    }
+  }
+
+  test("a client carrying coursier mirror env warns about a server it never started") {
+    val otherBuild = Files.createTempDirectory("sbt-other-build").toFile
+    withServer(Nil, optionsFor = Some(otherBuild)) { (buildDir, process) =>
+      val (code, log) =
+        clientWithEnv(buildDir, Map("COURSIER_MIRRORS" -> "/m.properties"), "willSucceed")
+      assert(code == 0, log)
+      assert(process.isAlive(), s"a server the client never started was shut down: $log")
+      assert(log.contains("started by something other than the thin client"), log)
+      assert(log.contains("added: env:COURSIER_MIRRORS"), log)
     }
   }
 end ServerSysPropsTest
