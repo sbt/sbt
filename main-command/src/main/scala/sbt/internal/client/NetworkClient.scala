@@ -228,8 +228,7 @@ class NetworkClient(
    * is not worth a server to someone pressing tab.
    */
   private def restartServerIfSysPropsChanged(promptCompleteUsers: Boolean): Unit =
-    val checked = arguments.forwardsSysProps && !shutdownOnly && !exitOnly && !arguments.bsp &&
-      !promptCompleteUsers
+    val checked = !shutdownOnly && !exitOnly && !arguments.bsp && !promptCompleteUsers
     if checked then
       // a -D option written after the command is parsed as part of the command, so it isn't
       // ours to compare and the server isn't missing it either. Only the name it defines is
@@ -240,7 +239,12 @@ class NetworkClient(
         .filter(_.startsWith("-D"))
         .map(NetworkClient.sysPropName)
         .toSet
-      val current = NetworkClient.serverSysProps(arguments.sbtArguments)
+      // -D options that went to the client JVM say nothing about the server, but the
+      // environment is inherited by a server this client starts either way
+      val current = NetworkClient.serverSysProps(
+        if arguments.forwardsSysProps then arguments.sbtArguments else Nil,
+        arguments.env
+      )
       def diffOf(pf: PortFile): (Seq[String], Seq[String], Seq[String]) =
         NetworkClient.sysPropsDiff(pf.sysProps, current, deferred)
       def differs(pf: PortFile): Boolean =
@@ -265,12 +269,13 @@ class NetworkClient(
               // the options are worth saying out loud
               console.appendLog(
                 level,
-                if restarts then "sbt server is running with different JVM options; restarting it"
+                if restarts then
+                  "sbt server is running with different JVM options or environment; restarting it"
                 else if known then
-                  "sbt server is running with different JVM options, which it cannot pick up"
+                  "sbt server is running with different JVM options or environment, which it cannot pick up"
                 else
                   "sbt server was started by something other than the thin client, so it may "
-                    + "not have these JVM options"
+                    + "not have these JVM options or environment variables"
               )
               if dropped.nonEmpty then
                 console.appendLog(level, s"dropped: ${dropped.mkString(" ")}")
@@ -673,16 +678,17 @@ class NetworkClient(
             .redirectOutput(nullFile)
             .redirectError(stderrFile)
         processBuilder.environment.put(Terminal.TERMINAL_PROPS, props)
-        if arguments.forwardsSysProps then
-          processBuilder.environment.put(
-            NetworkClient.sysPropsEnv,
-            NetworkClient.recordedSysProps(arguments.sbtArguments)
+        // the environment is inherited either way; -D options only reach the server when
+        // they are its arguments rather than the client JVM's
+        processBuilder.environment.put(
+          NetworkClient.sysPropsEnv,
+          NetworkClient.recordedSysProps(
+            if arguments.forwardsSysProps then arguments.sbtArguments else Nil,
+            arguments.env
           )
-          processBuilder.environment
-            .put(NetworkClient.sysPropsPortfileEnv, portfile.getCanonicalPath)
-        else
-          Util.ignoreResult(processBuilder.environment.remove(NetworkClient.sysPropsEnv))
-          Util.ignoreResult(processBuilder.environment.remove(NetworkClient.sysPropsPortfileEnv))
+        )
+        processBuilder.environment
+          .put(NetworkClient.sysPropsPortfileEnv, portfile.getCanonicalPath)
         Try(processBuilder.start()) match
           case Success(process) =>
             sbtProcess.set(process)
@@ -1478,14 +1484,18 @@ object NetworkClient:
       // false when -D options went to the JVM running this client instead of its arguments,
       // in which case they say nothing about the server
       val forwardsSysProps: Boolean = true, // scruff: ignore(no_default_param)
+      val env: Map[String, String] = sys.env, // scruff: ignore(no_default_param)
   ):
     def withBaseDirectory(file: File): Arguments =
       copy(baseDirectory = file)
     def withoutSysProps: Arguments =
       copy(forwardsSysProps = false)
+    def withEnv(env: Map[String, String]): Arguments =
+      copy(env = env)
     private def copy(
         baseDirectory: File = baseDirectory, // scruff: ignore(no_default_param)
-        forwardsSysProps: Boolean = forwardsSysProps // scruff: ignore(no_default_param)
+        forwardsSysProps: Boolean = forwardsSysProps, // scruff: ignore(no_default_param)
+        env: Map[String, String] = env // scruff: ignore(no_default_param)
     ): Arguments =
       new Arguments(
         baseDirectory,
@@ -1497,6 +1507,7 @@ object NetworkClient:
         sbtLaunchJar,
         launcherValueArgs,
         forwardsSysProps,
+        env,
       )
   end Arguments
   private[client] def serverCommand(arguments: Arguments): List[String] =
@@ -1545,10 +1556,26 @@ object NetworkClient:
   private[client] def sysPropName(option: String): String =
     option.drop(2).takeWhile(_ != '=')
 
+  /**
+   * Env vars that change where a server resolves dependencies from; like `-D` options,
+   * they only reach a server the client starts itself.
+   */
+  private[client] val resolutionEnvVars: Seq[String] =
+    Seq("COURSIER_MIRRORS", "COURSIER_EXTRA_MIRRORS", "COURSIER_CONFIG_DIR")
+
+  /** The resolution environment as `-D`-shaped entries, so it diffs like the options. */
+  private[client] def envSysProps(env: Map[String, String]): Seq[String] =
+    val fromEnv = resolutionEnvVars.flatMap: k =>
+      env.get(k).filter(_.nonEmpty).map(v => s"-Denv:$k=$v")
+    val fromSbtOpts = env.get("SBT_OPTS").toSeq.flatMap(_.split("\\s+")).filter(_.startsWith("-D"))
+    fromEnv ++ fromSbtOpts
+
   /** The `-D` options that make up the identity of a server started with `sbtArguments`. */
-  private[client] def serverSysProps(sbtArguments: Seq[String]): Seq[String] =
-    sbtArguments
-      .filter(_.startsWith("-D"))
+  private[client] def serverSysProps(
+      sbtArguments: Seq[String],
+      env: Map[String, String]
+  ): Seq[String] =
+    (envSysProps(env) ++ sbtArguments.filter(_.startsWith("-D")))
       .filterNot(a => ignoredSysProps(sysPropName(a)))
       // a name given twice is whatever the JVM ends up with, which is the last definition
       .foldLeft(TreeMap.empty[String, String])((acc, a) => acc.updated(sysPropName(a), a))
@@ -1593,7 +1620,13 @@ object NetworkClient:
 
   /** What [[sysPropsEnv]] carries to a server started with `sbtArguments`. */
   def recordedSysProps(sbtArguments: Seq[String]): String =
-    encodeSysProps(digestSysProps(serverSysProps(sbtArguments)))
+    recordedSysProps(sbtArguments, sys.env)
+
+  def recordedSysProps(
+      sbtArguments: Seq[String],
+      env: Map[String, String]
+  ): String =
+    encodeSysProps(digestSysProps(serverSysProps(sbtArguments, env)))
 
   /**
    * How the options a server recorded and the ones a client carries differ: the names the
@@ -1828,9 +1861,19 @@ object NetworkClient:
       errorStream: PrintStream,
       useJNI: Boolean
   ): Int =
+    client(baseDirectory, args, inputStream, printStream, errorStream, useJNI, sys.env)
+  def client(
+      baseDirectory: File,
+      args: Array[String],
+      inputStream: InputStream,
+      printStream: PrintStream,
+      errorStream: PrintStream,
+      useJNI: Boolean,
+      env: Map[String, String]
+  ): Int =
     val client =
       simpleClient(
-        NetworkClient.parseArgs(args).withBaseDirectory(baseDirectory),
+        NetworkClient.parseArgs(args).withBaseDirectory(baseDirectory).withEnv(env),
         inputStream,
         printStream,
         errorStream,
