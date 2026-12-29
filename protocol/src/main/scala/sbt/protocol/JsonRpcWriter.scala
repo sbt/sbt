@@ -12,11 +12,13 @@ import java.io.OutputStream
 
 object JsonRpcWriter:
 
+  /** Keep each declared body, including its trailing CRLF, together across concurrent senders. */
   def write(out: OutputStream, message: String): Unit =
     val bytes = message.getBytes("UTF-8")
-    writeLine(out, s"Content-Length: ${bytes.length + 2}".getBytes("UTF-8"))
-    writeLine(out, Array.emptyByteArray)
-    writeLine(out, bytes)
+    out.synchronized:
+      writeLine(out, s"Content-Length: ${bytes.length + 2}".getBytes("UTF-8"))
+      writeLine(out, Array.emptyByteArray)
+      writeLine(out, bytes)
 
   def writeLine(out: OutputStream, bytes: Array[Byte]): Unit =
     if bytes.nonEmpty then out.write(bytes)
