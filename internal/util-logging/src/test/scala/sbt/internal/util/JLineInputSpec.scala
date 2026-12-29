@@ -8,8 +8,9 @@
 
 package sbt.internal.util
 
-import java.io.{ InputStream, OutputStream }
-import java.util.concurrent.LinkedBlockingQueue
+import java.io.{ ByteArrayInputStream, InputStream, OutputStream }
+import java.lang.reflect.Proxy
+import java.util.concurrent.{ Executors, LinkedBlockingQueue }
 import java.util.concurrent.atomic.{ AtomicBoolean, AtomicReference }
 import org.jline.terminal.Terminal as JTerminal
 import org.jline.utils.ClosedException
@@ -44,6 +45,59 @@ object JLineInputSpec extends BasicTestSuite:
       }
     }
   }
+
+  // Terminal.get is a proxy whose input follows the active terminal. Model it without global state.
+  test("the reader follows a terminal that switches its input"):
+    Using.resource(new InputTestFixture): f =>
+      def input(byte: Byte): InputStream = new ByteArrayInputStream(Array(byte))
+      val current = new AtomicReference(input(105))
+      val delegate = new Terminal.DefaultTerminal(
+        InputStream.nullInputStream(),
+        OutputStream.nullOutputStream(),
+        OutputStream.nullOutputStream()
+      )
+      val proxy = Proxy
+        .newProxyInstance(
+          classOf[Terminal].getClassLoader,
+          Array(classOf[Terminal]),
+          (_, method, args) =>
+            if method.getName == "inputStream" then current.get()
+            else method.invoke(delegate, Option(args).getOrElse(Array.empty[AnyRef])*)
+        )
+        .asInstanceOf[Terminal]
+
+      Using.resource(JLine3.wrapTerminal(proxy)): terminal =>
+        Predef.assert(f.run(terminal.reader().read()) == 105)
+        current.set(input(113))
+        Predef.assert(f.run(terminal.reader().read()) == 113)
+
+  // Close from another thread after the byte arrives but before the read releases its ownership.
+  test("closing during a completed input read does not interrupt the caller's next work"):
+    Using.resource(new InputTestFixture): f =>
+      var terminal: JTerminal = null
+      val executor = Executors.newSingleThreadExecutor()
+      val stream = new Terminal.WriteableInputStream(
+        new ByteArrayInputStream(Array[Byte](105)),
+        "test",
+        executor
+      ):
+        override def read(result: LinkedBlockingQueue[Integer]): Unit =
+          super.read(result)
+          val closer = f.start(terminal.close())
+          // Spin because close interrupts this thread, which would abort any blocking wait.
+          while closer.underlying.isAlive do Thread.onSpinWait()
+      try
+        terminal = JLine3.wrapTerminal(
+          new Terminal.DefaultTerminal(
+            stream,
+            OutputStream.nullOutputStream(),
+            OutputStream.nullOutputStream()
+          )
+        )
+        f.run:
+          Predef.assert(terminal.input().read() == 105)
+          Predef.assert(!Thread.currentThread().isInterrupted)
+      finally stream.close()
 
   test("closing an active fill cancels its caller and permanently closes the wrapper") {
     val fixture = new InputTestFixture

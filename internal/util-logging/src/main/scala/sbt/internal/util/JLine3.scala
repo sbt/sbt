@@ -52,7 +52,8 @@ private[sbt] object JLine3:
   private[util] def decodeInput(decoder: CharsetDecoder, inputStream: InputStream): Int =
     new InputDecoder(decoder, inputStream).read()
 
-  private class InputDecoder(decoder: CharsetDecoder, inputStream: InputStream):
+  /** The stream is by-name because a proxy terminal can switch its input between reads. */
+  private class InputDecoder(decoder: CharsetDecoder, inputStream: => InputStream):
     private val bytes = new Array[Byte](4)
     private var size = 0
 
@@ -97,7 +98,12 @@ private[sbt] object JLine3:
           reading = Thread.currentThread()
         }
         try f
-        finally stateLock.synchronized { reading = null }
+        finally
+          stateLock.synchronized {
+            reading = null
+            // closeReader interrupted this read; do not leak that into the caller's next work.
+            if readerClosed then Util.ignoreResult(Thread.interrupted())
+          }
       }
 
       private def closeReader(): Unit = stateLock.synchronized {
