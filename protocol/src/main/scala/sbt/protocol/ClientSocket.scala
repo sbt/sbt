@@ -11,6 +11,7 @@ package protocol
 
 import java.io.File
 import java.net.{ Socket, URI, InetAddress }
+import scala.util.control.NonFatal
 import sjsonnew.BasicJsonProtocol
 import sjsonnew.support.scalajson.unsafe.{ Parser, Converter }
 import sjsonnew.shaded.scalajson.ast.unsafe.JValue
@@ -22,26 +23,50 @@ import org.scalasbt.ipcsocket._
 object ClientSocket {
   private lazy val fileFormats = new BasicJsonProtocol with PortFileFormats with TokenFileFormats {}
 
+  /** Thrown when a server connection file can't be read or parsed as JSON. */
+  private[sbt] class ConnectionFileReadException(file: File, cause: Throwable)
+      extends Exception(s"sbt connection file $file is corrupt or unreadable: $cause", cause)
+
   def socket(portfile: File): (Socket, Option[String]) = socket(portfile, false)
+
+  /** Parses the connection file written by the server. */
+  private[sbt] def portFile(portfile: File): PortFile = {
+    import fileFormats._
+    try {
+      val json: JValue = Parser.parseFromString(sbt.io.IO.read(portfile)).get
+      Converter.fromJson[PortFile](json).get
+    } catch { case NonFatal(e) => throw new ConnectionFileReadException(portfile, e) }
+  }
+
   def socket(portfile: File, useJNI: Boolean): (Socket, Option[String]) = {
     import fileFormats._
-    val json: JValue = Parser.parseFromString(sbt.io.IO.read(portfile)).get
-    val p = Converter.fromJson[PortFile](json).get
+    val p = portFile(portfile)
     val uri = new URI(p.uri)
     // println(uri)
     val token = p.tokenfilePath map { tp =>
       val tokeFile = new File(tp)
-      val json: JValue = Parser.parseFromFile(tokeFile).get
-      val t = Converter.fromJson[TokenFile](json).get
-      t.token
+      try {
+        val json: JValue = Parser.parseFromFile(tokeFile).get
+        Converter.fromJson[TokenFile](json).get.token
+      } catch { case NonFatal(e) => throw new ConnectionFileReadException(tokeFile, e) }
     }
-    val sk = uri.getScheme match {
+    (connect(uri, useJNI), token)
+  }
+
+  private def connect(uri: URI, useJNI: Boolean): Socket =
+    uri.getScheme match {
       case "local" => localSocket(uri.getSchemeSpecificPart, useJNI)
       case "tcp"   => new Socket(InetAddress.getByName(uri.getHost), uri.getPort)
       case _       => sys.error(s"Unsupported uri: $uri")
     }
-    (sk, token)
-  }
+
+  /** Whether a server still accepts connections on `uri`, as written in its connection file. */
+  private[sbt] def reachable(uri: String, useJNI: Boolean): Boolean =
+    try {
+      connect(new URI(uri), useJNI).close()
+      true
+    } catch { case NonFatal(_) => false }
+
   def localSocket(name: String, useJNI: Boolean): Socket =
     if (isWindows) new Win32NamedPipeSocket(s"\\\\.\\pipe\\$name", useJNI)
     else new UnixDomainSocket(name, useJNI)
