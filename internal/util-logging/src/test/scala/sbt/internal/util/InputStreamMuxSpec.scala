@@ -8,9 +8,11 @@
 
 package sbt.internal.util
 
-import java.io.{ IOException, InputStream }
-import java.util.concurrent.TimeUnit
+import java.io.{ IOException, InputStream, InterruptedIOException }
+import java.nio.channels.ClosedChannelException
+import java.util.concurrent.{ CountDownLatch, TimeUnit }
 import java.util.concurrent.atomic.{ AtomicInteger, AtomicReference }
+import scala.annotation.tailrec
 import verify.BasicTestSuite
 
 /**
@@ -106,18 +108,78 @@ object InputStreamMuxSpec extends BasicTestSuite:
     }
   }
 
-  // A closed console is terminal for this read, unlike a boot source returning a temporary EOF.
-  // Distinguish these outcomes so console closure cannot become an endless polling loop.
-  test("a closed console completes the mux read with EOF") {
-    withFixture { f =>
-      val mux = new Terminal.InputStreamMux(
-        () => source(f)(-1),
-        () => source(f)(throw new java.nio.channels.ClosedChannelException),
+  // Without boot clients nothing else can supply input, so console EOF must end the read.
+  // Otherwise redirected input such as /dev/null would keep the startup prompt polling forever.
+  for (name, end) <- consoleEnds do
+    test(s"console $name ends the read when no boot client is connected"):
+      withFixture: f =>
+        val mux = new Terminal.InputStreamMux(
+          () => source(f)(Terminal.NO_BOOT_CLIENTS_CONNECTED),
+          () => source(f)(end()),
+          true
+        )
+        Predef.assert(f.run(mux.read()) == -1)
+
+  // The same console EOF is local to that source while a client can still answer the prompt.
+  for (name, end) <- consoleEnds do
+    test(s"console $name leaves a connected boot client usable"):
+      withFixture: f =>
+        val boot = Iterator(-1, -1, 105)
+        val bootSource = source(f)(boot.next())
+        val console = source(f)(end())
+        val mux = new Terminal.InputStreamMux(() => bootSource, () => console, true)
+        Predef.assert(f.run(mux.read()) == 105)
+
+  private def consoleEnds: List[(String, () => Int)] = List(
+    "EOF" -> (() => -1),
+    "closure" -> (() => throw new ClosedChannelException)
+  )
+
+  // A socket-backed source reports polling interrupts this way and leaves the interrupt pending.
+  test("an InterruptedIOException is a polling interrupt, not a source failure"):
+    withFixture: f =>
+      val reads = new AtomicInteger
+      val boot = source(f):
+        if reads.incrementAndGet() == 1 then
+          Thread.currentThread().interrupt()
+          throw new InterruptedIOException
+        Predef.assert(!Thread.currentThread().isInterrupted)
+        105
+      val mux = new Terminal.InputStreamMux(() => boot, () => source(f)(-1), true)
+      Predef.assert(f.run(mux.read()) == 105)
+
+  // Interrupt the caller while the worker holds a consumed byte, then let the worker publish it.
+  // The byte belongs to no one at that point and must go to the next read, ahead of later input.
+  test("a byte consumed for an interrupted caller goes to the next read"):
+    withFixture: f =>
+      val entered = f.gate()
+      val release = f.gate()
+      val worker = new AtomicReference[Thread]
+      val bytes = Iterator(105, 113)
+      val boot = source(f):
+        val result = bytes.next()
+        if result == 105 then
+          worker.set(Thread.currentThread())
+          entered.countDown()
+          awaitUninterruptibly(release)
+        result
+      val mux = new Terminal.InputStreamMux(() => boot, () => source(f)(-1), true)
+
+      val caller = f.start(intercept[InterruptedException](mux.read()))
+      f.await(entered)
+      caller.underlying.interrupt()
+      caller.result()
+      release.countDown()
+      f.run(worker.get().join())
+      Predef.assert(List.fill(2)(f.run(mux.read())) == List(105, 113))
+
+  // Model a source that has already consumed its byte, so polling interrupts cannot cancel it.
+  @tailrec private def awaitUninterruptibly(gate: CountDownLatch): Unit =
+    if !(try
+        gate.await()
         true
-      )
-      Predef.assert(f.run(mux.read()) == -1)
-    }
-  }
+      catch case _: InterruptedException => false)
+    then awaitUninterruptibly(gate)
 
   // Keep the sources behind gates and cancel their caller. Assert worker termination before
   // fixture cleanup releases those gates, otherwise teardown could hide an abandoned worker.
@@ -146,8 +208,8 @@ object InputStreamMuxSpec extends BasicTestSuite:
     }
   }
 
-  // Drop boot forwarding after the initial routing probe. Refreshing the supplier must select
-  // a usable console or EOF; a bounded lookup count detects spinning on a detached source.
+  // Drop boot forwarding after the initial routing probe. The active terminal is then the only
+  // source, as for a read started after detachment; a bounded lookup count detects spinning.
   for consoleAvailable <- List(true, false) do
     test(s"boot detachment finishes with console available = $consoleAvailable") {
       withFixture { f =>
@@ -164,7 +226,7 @@ object InputStreamMuxSpec extends BasicTestSuite:
           () => console,
           consoleAvailable
         )
-        Predef.assert(f.run(mux.read()) == (if consoleAvailable then 105 else -1))
+        Predef.assert(f.run(mux.read()) == 105)
       }
     }
 end InputStreamMuxSpec

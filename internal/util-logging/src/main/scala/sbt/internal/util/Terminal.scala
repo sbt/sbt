@@ -757,69 +757,96 @@ object Terminal:
       console: () => InputStream,
       hasConsole: Boolean
   ) extends SimpleInputStream:
+    /** Bytes consumed for a caller that was interrupted before receiving them. */
+    private val unclaimed = new LinkedBlockingQueue[Integer]
+
     private class ReadThread extends Thread("sbt-startup-input-reader") with AutoCloseable:
       val result = new LinkedBlockingQueue[Either[Throwable, Integer]]
       private val running = new AtomicBoolean(true)
+      private var abandoned = false
       setDaemon(true)
 
       private def complete(value: Either[Throwable, Integer]): Unit =
-        // add publishes the result despite interruption; its true result is unused.
-        Util.ignoreResult(result.add(value))
+        result.synchronized(if abandoned then keep(value) else publish(result, value))
         running.set(false)
 
-      private def readFrom(
-          source: InputStream,
-          isConsole: Boolean,
-          endOnEof: Boolean
-      ): Unit =
+      // EOF and errors describe the abandoned read only; the next read observes its own.
+      private def keep(value: Either[Throwable, Integer]): Unit =
+        value.foreach(byte => if byte >= 0 then publish(unclaimed, byte))
+
+      /** Returns whether boot clients may still supply input. */
+      private def readBoot(source: InputStream): Boolean =
+        try
+          source.read() match
+            case `NO_BOOT_CLIENTS_CONNECTED` => false
+            case value                       =>
+              if value != -1 then complete(Right(value))
+              true
+        catch
+          case _: InterruptedException | _: InterruptedIOException => retry()
+          case _: ClosedChannelException                           => false
+
+      private def readConsole(endOnEof: Boolean): Unit =
+        def eof(): Unit = if endOnEof then complete(Right(-1))
         if running.get then
           try
-            source.read() match
-              case -1                          => if endOnEof then complete(Right(-1))
-              case `NO_BOOT_CLIENTS_CONNECTED` =>
-                if !hasConsole then complete(Right(-1))
+            console().read() match
+              case -1    => eof()
               case value => complete(Right(value))
           catch
-            case _: InterruptedException   => ()
-            case _: ClosedChannelException =>
-              if isConsole || !hasConsole then complete(Right(-1))
+            case _: InterruptedException | _: InterruptedIOException => Util.ignoreResult(retry())
+            case _: ClosedChannelException                           => eof()
+
+      // InterruptedIOException leaves the interrupt pending, which would abort every later attempt.
+      private def retry(): Boolean =
+        Util.ignoreResult(Thread.interrupted())
+        true
 
       override def run(): Unit =
         try
           while running.get do
             // Refresh the route each attempt; boot forwarding can change while input is pending.
-            val bootStream = boot()
-            bootStream match
-              case null =>
-                if hasConsole then readFrom(console(), isConsole = true, endOnEof = true)
-                else complete(Right(-1))
+            boot() match
+              case null   => readConsole(endOnEof = true)
               case source =>
-                readFrom(source, isConsole = false, endOnEof = false)
-                readFrom(console(), isConsole = true, endOnEof = false)
+                val connected = readBoot(source)
+                if connected || hasConsole then readConsole(endOnEof = !connected)
+                else complete(Right(-1))
         catch
           case _: InterruptedException => ()
           case NonFatal(error)         => complete(Left(error))
 
-      override def close(): Unit = if running.getAndSet(false) then interrupt()
+      override def close(): Unit =
+        result.synchronized {
+          abandoned = true
+          result.forEach(keep(_))
+        }
+        if running.getAndSet(false) then interrupt()
     end ReadThread
 
-    override def read(): Int =
-      // This only selects the fast path; the worker refreshes routing before each attempt.
-      val bootStream = boot()
-      if bootStream == null then console().read()
-      else
-        val thread = new ReadThread
-        thread.start()
+    override def read(): Int = unclaimed.poll() match
+      case null =>
+        // This only selects the fast path; the worker refreshes routing before each attempt.
+        if boot() == null then console().read() else readMuxed()
+      case byte => byte.toInt
 
-        @tailrec def poll(): Int = thread.result.poll(10, TimeUnit.MILLISECONDS) match
-          case null =>
-            thread.interrupt()
-            poll()
-          case Right(value) => value.toInt
-          case Left(error)  => throw error
+    private def readMuxed(): Int =
+      val thread = new ReadThread
+      thread.start()
 
-        try poll()
-        finally thread.close()
+      @tailrec def poll(): Int = thread.result.poll(10, TimeUnit.MILLISECONDS) match
+        case null =>
+          // An abandoned worker can still deliver a byte after this read has started.
+          unclaimed.poll() match
+            case null =>
+              thread.interrupt()
+              poll()
+            case byte => byte.toInt
+        case Right(value) => value.toInt
+        case Left(error)  => throw error
+
+      try poll()
+      finally thread.close()
   end InputStreamMux
 
   private object proxyInputStream extends SimpleInputStream:
