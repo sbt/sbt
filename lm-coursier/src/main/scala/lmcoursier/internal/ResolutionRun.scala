@@ -40,12 +40,14 @@ object ResolutionRun:
         CoursierEnv.mavenHomeFallback.read()
       )
 
+  private val GcpCentralSource = "https://repo1.maven.org/maven2"
+  private val GcpCentralDest = "https://maven-central.storage-download.googleapis.com/maven2"
+
   /**
    * The GCP mirror of Maven Central, tried only after a 429 so a rate-limited
    * central falls back to a mirror instead of failing the build.
    */
-  private val GcpCentralMirror =
-    "maven:https://maven-central.storage-download.googleapis.com/maven2=https://repo1.maven.org/maven2"
+  private val GcpCentralMirror = s"maven:$GcpCentralDest=$GcpCentralSource"
 
   /**
    * Mirrors applied on retry after HTTP 429: the built-in GCP central mirror
@@ -70,6 +72,31 @@ object ResolutionRun:
           case Right(m) => Seq(m)
           case Left(e)  =>
             throw new IllegalArgumentException(s"Invalid coursier.fallback-mirrors: $e")
+    gcp ++ extra
+
+  /**
+   * Source-root to dest-root pairs for the fallback mirrors, used to rewrite
+   * artifact URLs when a download (rather than a resolution) is rate-limited.
+   */
+  def fallbackUrlMappings: Seq[(String, String)] = fallbackUrlMappingsFor(sys.props.toMap)
+
+  private[internal] def fallbackUrlMappingsFor(props: Map[String, String]): Seq[(String, String)] =
+    val gcp =
+      if props.get("coursier.fallback.gcp").forall(_.toLowerCase == "true") then
+        Seq((GcpCentralSource, GcpCentralDest))
+      else Nil
+    val extra = props
+      .get("coursier.fallback-mirrors")
+      .toSeq
+      .flatMap(_.split(";"))
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .flatMap: spec =>
+        val body = spec.stripPrefix("maven:").stripPrefix("tree:")
+        body.split("=", 2) match
+          case Array(dest, sources) =>
+            sources.split(";").map(_.trim).filter(_.nonEmpty).map((_, dest.stripSuffix("/")))
+          case _ => Nil
     gcp ++ extra
 
   private[lmcoursier] def mavenSettingsMirrors(

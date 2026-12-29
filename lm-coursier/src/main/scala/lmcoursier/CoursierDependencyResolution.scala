@@ -251,7 +251,7 @@ class CoursierDependencyResolution(
         (ToCoursier.configuration(config), extends0.map(ToCoursier.configuration))
       }
 
-    val cache0 = coursier.cache
+    val cacheBase = coursier.cache
       .FileCache()
       .copy(
         location = cache,
@@ -263,6 +263,23 @@ class CoursierDependencyResolution(
         localArtifactsShouldBeCached = conf.localArtifactsShouldBeCached,
         userAgent = conf.userAgent
       )
+
+    // With a 429 fallback mirror configured, let rate limits surface promptly so the
+    // resolution/artifact fallback can switch to the mirror instead of waiting out
+    // coursier's per-host throttle backoff.
+    val cache0 =
+      if ResolutionRun.fallbackMirrors.nonEmpty then
+        val instant =
+          scala.concurrent.duration.FiniteDuration(1, scala.concurrent.duration.MILLISECONDS)
+        cacheBase.copy(
+          hostThrottle = coursier.cache.HostThrottle.Nop,
+          retry = 1,
+          httpRetryBackoffInitialDelay = instant,
+          retryBackoffInitialDelay = instant,
+          retryPollMaxDelay = Some(instant),
+          maxThrottleWait = Some(instant)
+        )
+      else cacheBase
 
     val excludeDependencies = conf.excludeDependencies.map { (strOrg, strName) =>
       (coursier.Organization(strOrg), coursier.ModuleName(strName))

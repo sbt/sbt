@@ -137,6 +137,51 @@ class ResolutionRunSpec extends AnyFunSuite with Matchers:
       ResolutionRun.fallbackMirrorsFor(Map("coursier.fallback-mirrors" -> "not-a-mirror"))
     }
 
+  test("fallback URL mappings map central to GCP"):
+    val mappings = ResolutionRun.fallbackUrlMappingsFor(Map.empty)
+    assert(
+      mappings.contains(
+        (
+          "https://repo1.maven.org/maven2",
+          "https://maven-central.storage-download.googleapis.com/maven2"
+        )
+      )
+    )
+
+  test("artifact URLs are rewritten to the fallback mirror"):
+    val mappings = Seq(
+      (
+        "https://repo1.maven.org/maven2",
+        "https://maven-central.storage-download.googleapis.com/maven2"
+      )
+    )
+    assert(
+      ArtifactsRun.rewriteUrl(
+        "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar",
+        mappings
+      ) == "https://maven-central.storage-download.googleapis.com/maven2/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar"
+    )
+    assert(
+      ArtifactsRun.rewriteUrl("https://other.example.com/maven2/x.jar", mappings) ==
+        "https://other.example.com/maven2/x.jar"
+    )
+
+  test("a 429 artifact download is rate-limited"):
+    import coursier.cache.ArtifactError
+    import coursier.error.FetchError
+    import coursier.util.Artifact
+    val art =
+      Artifact("https://repo1.maven.org/maven2/x.jar", Map.empty, Map.empty, false, false, None)
+    val err = FetchError.DownloadingArtifacts(
+      Seq(
+        (
+          art,
+          new ArtifactError.RetryableHttpError("https://repo1.maven.org/maven2/x.jar", 429)
+        )
+      )
+    )
+    assert(ArtifactsRun.isRateLimitedFetch(err))
+
   test("a 429 from a repository falls back to the configured mirror"):
     import com.sun.net.httpserver.HttpServer
     import java.net.InetSocketAddress
