@@ -42,6 +42,11 @@ private[util] final class InputTestFixture extends AutoCloseable:
   def await(gate: CountDownLatch): Unit =
     assert(gate.await(remaining, TimeUnit.NANOSECONDS), diagnostics)
 
+  /** Waits until the thread is parked, so a test can act on a reader that is certainly blocked. */
+  def awaitParked(t: Thread): Unit =
+    while t.getState != Thread.State.WAITING && System.nanoTime() < deadline do Thread.`yield`()
+    assert(t.getState == Thread.State.WAITING, diagnostics)
+
   private def thread(name: String, body: Runnable): Thread =
     val result = new Thread(body, s"input-test-$name")
     result.setDaemon(true)
@@ -98,6 +103,14 @@ private[util] final class InputTestFixture extends AutoCloseable:
   /** Allows an intentionally injected source failure to reach the waiting caller. */
   def stream(input: InputStream, expectedFailure: Throwable): Terminal.WriteableInputStream =
     stream(input, expectedFailure, new LinkedBlockingQueue[Unit], () => ())
+
+  /** Combines a deliberate source failure with an observable demand queue. */
+  def stream(
+      input: InputStream,
+      expectedFailure: Throwable,
+      demand: LinkedBlockingQueue[Unit]
+  ): Terminal.WriteableInputStream =
+    stream(input, expectedFailure, demand, () => ())
 
   /** Signals entry before read ownership, allowing a test to coordinate a contended read. */
   def stream(input: InputStream, onRead: () => Unit): Terminal.WriteableInputStream =

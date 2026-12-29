@@ -8,8 +8,8 @@
 
 package sbt.internal.util
 
-import java.io.{ IOException, InputStream }
-import java.util.concurrent.TimeUnit
+import java.io.{ ByteArrayInputStream, IOException, InputStream, InterruptedIOException }
+import java.util.concurrent.{ LinkedBlockingQueue, TimeUnit }
 import verify.BasicTestSuite
 
 /**
@@ -75,6 +75,69 @@ object TerminalInputLifecycleSpec extends BasicTestSuite:
     }
   }
 
+  // The source ends without close or a byte, so only the producer's own cleanup can wake the reader.
+  for failure <- List(new InterruptedException, new InterruptedIOException) do
+    test(s"a source ended by ${failure.getClass.getSimpleName} wakes its reader with EOF"):
+      withFixture: f =>
+        val entered = f.gate()
+        val release = f.gate()
+        val stream = f.stream(
+          new InputStream:
+            override def read(): Int =
+              entered.countDown()
+              release.await()
+              throw failure
+          ,
+          failure
+        )
+
+        val reader = f.start(stream.read())
+        f.await(entered)
+        f.awaitParked(reader.underlying)
+        release.countDown()
+        Predef.assert(reader.result() == -1)
+
+        // The worker stops by itself; the test has not closed the stream.
+        f.awaitProducer(stream)
+        Predef.assert(stream.executor.isShutdown)
+  end for
+
+  // Close after the reader requests input but before it waits, and let the source fail in response.
+  // The reader then finds both the EOF marker and a failure that only closing has caused.
+  test("a source failure caused by close is reported as EOF"):
+    withFixture: f =>
+      val failure = new IOException("interrupted by close")
+      val entered = f.gate()
+      val release = f.gate()
+      var input: Terminal.WriteableInputStream = null
+      val demand = new LinkedBlockingQueue[Unit]:
+        override def put(value: Unit): Unit =
+          super.put(value)
+          f.await(entered)
+          input.close()
+          f.awaitProducer(input)
+      input = f.stream(
+        new InputStream:
+          override def read(): Int =
+            entered.countDown()
+            try release.await()
+            catch case _: InterruptedException => throw failure
+            105
+        ,
+        failure,
+        demand
+      )
+      Predef.assert(f.run(input.read()) == -1)
+
+  test("an interrupted caller still receives input that is already buffered"):
+    withFixture: f =>
+      val stream = f.stream(new ByteArrayInputStream(Array.emptyByteArray))
+      stream.write(105)
+      f.run:
+        Thread.currentThread().interrupt()
+        Predef.assert(stream.read() == 105)
+        Predef.assert(Thread.interrupted())
+
   test("readers serialized behind a closed read do not park again") {
     withFixture { f =>
       val entered = f.gate()
@@ -88,6 +151,7 @@ object TerminalInputLifecycleSpec extends BasicTestSuite:
       val first = f.start(stream.read())
       f.await(entered)
       val second = f.start(stream.read())
+      f.awaitParked(second.underlying)
       f.run(stream.close())
       Predef.assert(first.result() == -1)
       Predef.assert(second.result() == -1)

@@ -570,8 +570,7 @@ object Terminal:
     private val isRaw = new AtomicBoolean(false)
 
     final def write(bytes: Int*): Unit = buffer.synchronized {
-      // add is noninterruptible and always returns true for this unbounded queue.
-      bytes.foreach(b => Util.ignoreResult(buffer.add(b)))
+      bytes.foreach(b => publish(buffer, b: Integer))
     }
 
     def setRawMode(toggle: Boolean): Unit =
@@ -589,8 +588,7 @@ object Terminal:
     private def finish(): Unit =
       closed.set(true)
       if closeNotified.compareAndSet(false, true) then
-        // add publishes the wakeup despite interruption; its true result is unused.
-        Util.ignoreResult(buffer.synchronized(buffer.add(-1: Integer)))
+        buffer.synchronized(publish(buffer, -1: Integer))
 
     /*
      * Starts a loop that fills a buffer with bytes from stdin. We only read from
@@ -607,15 +605,14 @@ object Terminal:
       @tailrec def impl(): Unit =
         val _ = readQueue.take
         val b = in.read
-
-        // Preserve the consumed byte despite interruption; unbounded add's true result is unused.
-        buffer.synchronized(Util.ignoreResult(buffer.add(b)))
+        buffer.synchronized(publish(buffer, b: Integer))
         if Thread.interrupted() || (b == -1 && isRaw.get) then closed.set(true)
         else impl()
       try impl()
       catch
-        case _: InterruptedException => ()
-        case NonFatal(error)         => readFailure.set(error)
+        case _: InterruptedException | _: InterruptedIOException => ()
+        // close interrupts the source, so a failure after it is an effect of closing.
+        case NonFatal(error) => if !closed.get then readFailure.set(error)
       finally
         finish()
         executor.shutdown()
@@ -623,6 +620,7 @@ object Terminal:
 
     /** The destination must have room for one value; production callers use fresh unbounded queues. */
     def read(result: LinkedBlockingQueue[Integer]): Unit =
+      // tryLock ignores a pending interrupt, so buffered input still reaches an interrupted caller.
       if !readLock.tryLock() then readLock.lockInterruptibly()
       try
         if !closed.get then
@@ -635,15 +633,12 @@ object Terminal:
               case null =>
                 // Demand stays interruptible: a canceled read should not request more input.
                 readQueue.put(())
-
-                // add publishes the consumed byte despite interruption; its true result is unused.
-                Util.ignoreResult(result.add(checkFailure(buffer.take)))
+                publish(result, checkFailure(buffer.take))
               case b if b == -1 =>
                 checkFailure(b)
                 throw new ClosedChannelException
               case b =>
-                // poll consumed this byte; use noninterruptible add and discard its true result.
-                Util.ignoreResult(result.add(b))
+                publish(result, b)
           finally readQueue.clear()
         end if
       finally readLock.unlock()
@@ -731,6 +726,10 @@ object Terminal:
   ): Unit =
     bootInputStreamHolder.set(bootInputStream)
     bootOutputStreamHolder.set(bootOutputStream)
+
+  /** Unlike put, add ignores interruption, so a consumed byte always reaches an unbounded queue. */
+  private def publish[A](queue: LinkedBlockingQueue[A], value: A): Unit =
+    Util.ignoreResult(queue.add(value))
 
   private[sbt] trait SimpleInputStream extends InputStream:
     override def read(b: Array[Byte]): Int = read(b, 0, b.length)
