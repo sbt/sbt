@@ -42,6 +42,11 @@ private[util] final class InputTestFixture extends AutoCloseable:
   def await(gate: CountDownLatch): Unit =
     assert(gate.await(remaining, TimeUnit.NANOSECONDS), diagnostics)
 
+  /** Waits until the thread is parked, so a test can act on a reader that is certainly blocked. */
+  def awaitParked(t: Thread): Unit =
+    while t.getState != Thread.State.WAITING && System.nanoTime() < deadline do Thread.`yield`()
+    assert(t.getState == Thread.State.WAITING, diagnostics)
+
   private def thread(name: String, body: Runnable): Thread =
     val result = new Thread(body, s"input-test-$name")
     result.setDaemon(true)
@@ -73,6 +78,17 @@ private[util] final class InputTestFixture extends AutoCloseable:
 
   def run[A](body: => A): A = start(body).result()
 
+  def thrown[E <: Throwable: scala.reflect.ClassTag](body: => Any): E =
+    scala.util.Try(body) match
+      case scala.util.Failure(error)
+          if summon[scala.reflect.ClassTag[E]].runtimeClass.isInstance(error) =>
+        error.asInstanceOf[E]
+      case scala.util.Failure(error) => throw error
+      case _                         =>
+        throw new AssertionError(
+          "Expected " + summon[scala.reflect.ClassTag[E]].runtimeClass.getName
+        )
+
   def watch(t: Thread): Unit =
     threads.addIfAbsent(t); ()
 
@@ -80,14 +96,38 @@ private[util] final class InputTestFixture extends AutoCloseable:
   def stream(input: InputStream): Terminal.WriteableInputStream =
     stream(input, new LinkedBlockingQueue[Unit])
 
+  /** Injects demand admission without changing the source or read-entry behavior. */
+  def stream(input: InputStream, demand: LinkedBlockingQueue[Unit]): Terminal.WriteableInputStream =
+    stream(input, null, demand, () => ())
+
+  /** Allows an intentionally injected source failure to reach the waiting caller. */
+  def stream(input: InputStream, expectedFailure: Throwable): Terminal.WriteableInputStream =
+    stream(input, expectedFailure, new LinkedBlockingQueue[Unit], () => ())
+
+  /** Combines a deliberate source failure with an observable demand queue. */
+  def stream(
+      input: InputStream,
+      expectedFailure: Throwable,
+      demand: LinkedBlockingQueue[Unit]
+  ): Terminal.WriteableInputStream =
+    stream(input, expectedFailure, demand, () => ())
+
+  /** Signals entry before read ownership, allowing a test to coordinate a contended read. */
+  def stream(input: InputStream, onRead: () => Unit): Terminal.WriteableInputStream =
+    stream(input, null, new LinkedBlockingQueue[Unit], onRead)
+
   /**
    * Creates a stream whose source worker is owned by this fixture.
    * @param input controllable underlying source
+   * @param expectedFailure deliberate source error, excluded from unexpected producer failures
    * @param demand replaceable queue for observing or gating source-read admission
+   * @param onRead hook before read ownership, used to signal a reader queued behind another
    */
-  def stream(
+  private def stream(
       input: InputStream,
-      demand: LinkedBlockingQueue[Unit]
+      expectedFailure: Throwable,
+      demand: LinkedBlockingQueue[Unit],
+      onRead: () => Unit
   ): Terminal.WriteableInputStream =
     val finished = gate()
     val executor = new ThreadPoolExecutor(
@@ -105,11 +145,15 @@ private[util] final class InputTestFixture extends AutoCloseable:
       override def read(): Int =
         try input.read()
         catch
-          case error: InterruptedException => throw error
-          case error: Throwable            =>
+          case error: InterruptedException                  => throw error
+          case error: Throwable if error eq expectedFailure => throw error
+          case error: Throwable                             =>
             failures.add(error)
             throw error
-    val result = new Terminal.WriteableInputStream(source, "test", executor, demand)
+    val result = new Terminal.WriteableInputStream(source, "test", executor, demand):
+      override def read(): Int =
+        onRead()
+        super.read()
     streams.add(result)
     result
   end stream
