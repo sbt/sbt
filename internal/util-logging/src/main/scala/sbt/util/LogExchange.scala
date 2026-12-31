@@ -106,8 +106,8 @@ sealed abstract class LogExchange {
     val ctx = XLogManager.getContext(false) match { case x: XLoggerContext => x }
     val config = ctx.getConfiguration
     val lo = PatternLayout.newBuilder
-      .withConfiguration(config)
-      .withPattern(PatternLayout.SIMPLE_CONVERSION_PATTERN)
+      .setConfiguration(config)
+      .setPattern(PatternLayout.SIMPLE_CONVERSION_PATTERN)
       .build
     lo
   }
