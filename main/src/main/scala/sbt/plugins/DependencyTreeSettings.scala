@@ -227,11 +227,16 @@ OPTIONS
       whatDependsOn := {
         val ArtifactPattern(org, name, versionFilter) = artifactPatternParser.parsed
         val graph = dependencyTreeModuleGraph0.value
+        val matching = graph.nodes
+          .map(_.id)
+          .filter(id =>
+            id.organization == org && (id.name == name || withoutCrossSuffix(id.name) == name) &&
+              versionFilter.forall(_ == id.version)
+          )
         val modules =
           versionFilter match
-            case Some(version) => GraphModuleId(org, name, version) :: Nil
-            case None          =>
-              graph.nodes.withFilter(m => m.id.organization == org && m.id.name == name).map(_.id)
+            case Some(version) if matching.isEmpty => GraphModuleId(org, name, version) :: Nil
+            case _                                 => matching
         val graphWidth = asciiGraphWidth.value
         val output =
           modules
@@ -347,6 +352,11 @@ OPTIONS
 
   case class ArtifactPattern(organization: String, name: String, version: Option[String])
 
+  private val crossSuffix = """(_(sjs|native)[0-9.]+)?_(2\.1[0-3]|3)$""".r
+
+  private[plugins] def withoutCrossSuffix(name: String): String =
+    crossSuffix.replaceFirstIn(name, "")
+
   private[plugins] def createArtifactPatternParser(
       graph: ModuleGraph
   ): Parser[ArtifactPattern] =
@@ -367,7 +377,12 @@ OPTIONS
           if versionParsers.isEmpty then success(None)
           else oneOf(versionParsers)
 
-        (Space ~> token(org) ~ token(Space ~> name) ~ effectiveVersionParser).map {
+        val shortName = withoutCrossSuffix(name)
+        val nameParser =
+          if shortName == name then Space ~> name
+          else Space ~> (literal(name) | literal(shortName))
+
+        (Space ~> token(org) ~ token(nameParser) ~ effectiveVersionParser).map {
           case ((org, name), version) => ArtifactPattern(org, name, version)
         }
       }

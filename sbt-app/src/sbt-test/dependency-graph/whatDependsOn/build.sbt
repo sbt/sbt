@@ -50,4 +50,18 @@ check := {
 
   checkOutput(withoutVersion.trim, expectedGraphWithoutVersion.trim)
 
+  val withoutScalaSuffix =
+    (Compile / whatDependsOn)
+      .toTask(" org.typelevel cats-core")
+      .value
+
+  checkOutput(withoutScalaSuffix.trim, expectedGraphWithoutVersion.trim)
+
+  val withoutScalaSuffixWithVersion =
+    (Compile / whatDependsOn)
+      .toTask(" org.typelevel cats-core 2.6.0")
+      .value
+
+  checkOutput(withoutScalaSuffixWithVersion.trim, expectedGraphWithVersion.trim)
+
 }
