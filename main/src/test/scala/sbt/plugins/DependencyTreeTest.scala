@@ -17,7 +17,8 @@ import DependencyTreeSettings.{
   Fmt,
   FmtParser,
   ArtifactPattern,
-  createArtifactPatternParser
+  createArtifactPatternParser,
+  withoutCrossSuffix
 }
 import sbt.internal.graph.ModuleGraph
 import sbt.internal.graph.GraphModuleId
@@ -112,6 +113,30 @@ object DependencyTreeTest extends verify.BasicTestSuite:
 
     // No version should be selectable
     assert(Parser.parse(" org1 name1", parser) == Right(ArtifactPattern("org1", "name1", None)))
+  }
+
+  test("ArtifactPatternParser accepts names without the Scala version suffix") {
+    val graph = ModuleGraph(Seq(node("org1", "name1_2.13", "1.0")), Nil)
+    val parser = createArtifactPatternParser(graph)
+    assert(Parser.parse(" org1 name1", parser) == Right(ArtifactPattern("org1", "name1", None)))
+    assert(
+      Parser.parse(" org1 name1 1.0", parser) == Right(
+        ArtifactPattern("org1", "name1", Some("1.0"))
+      )
+    )
+    assert(
+      Parser.parse(" org1 name1_2.13", parser) == Right(
+        ArtifactPattern("org1", "name1_2.13", None)
+      )
+    )
+  }
+
+  test("withoutCrossSuffix removes the Scala and platform suffix") {
+    assert(withoutCrossSuffix("cats-core_2.13") == "cats-core")
+    assert(withoutCrossSuffix("cats-core_3") == "cats-core")
+    assert(withoutCrossSuffix("cats-core_sjs1_2.13") == "cats-core")
+    assert(withoutCrossSuffix("cats-core_native0.5_3") == "cats-core")
+    assert(withoutCrossSuffix("commons-io") == "commons-io")
   }
 
   test("openBrowser returns false when desktop API is unsupported") {
