@@ -456,8 +456,8 @@ abstract class RunnerScriptTest extends verify.BasicTestSuite with ShellScriptUt
   testOutput(
     "sbt with inline comments in .jvmopts",
     jvmoptsFileContents = """--add-opens=java.base/java.util=ALL-UNNAMED # This is an inline comment
-        |-Dtest.key=value # Another comment
-        |-Dtest.key2=file:/log4j2#prod.xml""".stripMargin,
+                            |-Dtest.key=value # Another comment
+                            |-Dtest.key2=file:/log4j2#prod.xml""".stripMargin,
     windowsSupport = false,
   )("-v"): (out: List[String]) =>
     // Verify that options are present (comments should be stripped)

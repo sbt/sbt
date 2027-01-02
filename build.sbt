@@ -66,11 +66,11 @@ def commonSettings: Seq[Setting[?]] = Def.settings(
   headerLicense := Some(
     HeaderLicense.Custom(
       """|sbt
-       |Copyright 2023, Scala center
-       |Copyright 2011 - 2022, Lightbend, Inc.
-       |Copyright 2008 - 2010, Mark Harrah
-       |Licensed under Apache License 2.0 (see LICENSE)
-       |""".stripMargin
+         |Copyright 2023, Scala center
+         |Copyright 2011 - 2022, Lightbend, Inc.
+         |Copyright 2008 - 2010, Mark Harrah
+         |Licensed under Apache License 2.0 (see LICENSE)
+         |""".stripMargin
     )
   ),
   scalaVersion := baseScalaVersion,
@@ -192,8 +192,8 @@ lazy val sbtRoot: Project = (project in file("."))
         |Welcome to the build for sbt.
         |""".stripMargin +
         (if version != "17" then s"""!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-               |  Java version is $version. We recommend java 17.
-               |!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!""".stripMargin
+                                    |  Java version is $version. We recommend java 17.
+                                    |!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!""".stripMargin
          else "")
     },
     Utils.baseScalacOptions,
@@ -962,9 +962,9 @@ lazy val sbtClientProj = (project in file("client"))
       java.nio.file.Files.write(
         output,
         s"""
-        |${if isWin then "@echo off" else s"#!/usr/bin/env ${if isFish then "fish" else "sh"}"}
-        |
-        |java -cp ${cp.mkString(java.io.File.pathSeparator)} sbt.client.Client --jna $args
+           |${if isWin then "@echo off" else s"#!/usr/bin/env ${if isFish then "fish" else "sh"}"}
+           |
+           |java -cp ${cp.mkString(java.io.File.pathSeparator)} sbt.client.Client --jna $args
         """.stripMargin.linesIterator.toSeq.tail.mkString("\n").getBytes
       )
       output.toFile.setExecutable(true)
@@ -1265,10 +1265,10 @@ lazy val lmCoursierSettings: Seq[Setting[?]] = Def.settings(
   headerLicense := Some(
     HeaderLicense.Custom(
       """|sbt
-       |Copyright 2024, Scala Center
-       |Copyright 2015 - 2023, Alexandre Archambault
-       |Licensed under Apache License 2.0 (see LICENSE)
-       |""".stripMargin
+         |Copyright 2024, Scala Center
+         |Copyright 2015 - 2023, Alexandre Archambault
+         |Licensed under Apache License 2.0 (see LICENSE)
+         |""".stripMargin
     )
   ),
   developers +=

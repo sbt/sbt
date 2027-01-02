@@ -13,14 +13,14 @@ object CommentedXmlSpec extends CheckIfParsedSpec:
   override protected val files = Seq(
     (
       s"""|
-         |val pom = "</scm>"
-         |
-         |val aaa= <scm><url>git@a.com:a/a.git</url>
-         |    <cc>e</cc>
-         |  </scm>
-         |
-         |val tra = "</scm>"
-         |
+          |val pom = "</scm>"
+          |
+          |val aaa= <scm><url>git@a.com:a/a.git</url>
+          |    <cc>e</cc>
+          |  </scm>
+          |
+          |val tra = "</scm>"
+          |
        """.stripMargin,
       "Xml in string",
       false,

@@ -108,8 +108,8 @@ object ParsedCacheSummary:
 
   private[communitybuild] val tableHeader =
     """|| Project | Run | sbt | Status | Wall clock | Elapsed | Cache | Remote hits | Disk hits | Onsite tasks | Errors | Tests | Cached tests |
-      ||---|---|---|---|---|---|---|---|---|---|---|---|---|
-      |""".stripMargin
+       ||---|---|---|---|---|---|---|---|---|---|---|---|---|
+       |""".stripMargin
 
   def markdownRow(info: RunInfo, summary: ParsedCacheSummary): String =
     import summary.*

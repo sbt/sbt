@@ -112,10 +112,10 @@ class Eval(
                |object `$moduleName` {
                |  def `$WrapValName`${returnType} = {""".stripMargin
         val contents = s"""$header
-          |$expression
-          |  }
-          |}
-          |""".stripMargin
+                          |$expression
+                          |  }
+                          |}
+                          |""".stripMargin
         val headerLine = header.linesIterator.toList.size
         EvalSourceFile(srcName, headerLine, line - 1, contents)
 
@@ -176,9 +176,9 @@ class Eval(
                |object `$moduleName` {""".stripMargin
         val contents =
           s"""$header
-          |${definitions.map(_._1).mkString("\n")}
-          |}
-          |""".stripMargin
+             |${definitions.map(_._1).mkString("\n")}
+             |}
+             |""".stripMargin
         val headerLine = header.linesIterator.toList.size
         EvalSourceFile(srcName, headerLine, 0, contents)
 

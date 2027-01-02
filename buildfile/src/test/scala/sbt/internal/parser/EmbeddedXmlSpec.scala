@@ -14,26 +14,27 @@ object EmbeddedXmlSpec extends CheckIfParsedSpec:
 
   test("File with xml content  should Handle last xml part") {
     val errorLine = """<version>4.0<version>"""
-    val buildSbt = s"""|
-                       |
-                       |name := "play-html-compressor"
-                       |
-                       |scalaVersion := "2.11.1"
-                       |
-                       |val pom = <xml:group><scm>
-                       |<url>git@github.com:mhiva/play-html-compressor.git</url>
-                       |<connection>scm:git:git@github.com:mohiva/play-html-compressor.git</connection>
-                       |  </scm>
-                       |<developers>
-                       |    <developer>
-                       |      <id>akkie</id>
-                       |      <name>Christian Kaps</name>
-                       |      <url>http://mohiva.com</url>
-                       |    </developer>
-                       |  </developers></xml:group>
-                       |$errorLine
-                       |
-                       |""".stripMargin
+    val buildSbt =
+      s"""|
+          |
+          |name := "play-html-compressor"
+          |
+          |scalaVersion := "2.11.1"
+          |
+          |val pom = <xml:group><scm>
+          |<url>git@github.com:mhiva/play-html-compressor.git</url>
+          |<connection>scm:git:git@github.com:mohiva/play-html-compressor.git</connection>
+          |  </scm>
+          |<developers>
+          |    <developer>
+          |      <id>akkie</id>
+          |      <name>Christian Kaps</name>
+          |      <url>http://mohiva.com</url>
+          |    </developer>
+          |  </developers></xml:group>
+          |$errorLine
+          |
+          |""".stripMargin
 
     try
       splitter(buildSbt)
@@ -66,41 +67,41 @@ object EmbeddedXmlSpec extends CheckIfParsedSpec:
     ),
     (
       """|
-        |
-        |name := "play-html-compressor"
-        |
-        |scalaVersion := "2.11.1"
-        |
-        |val lll = "</=+=>"
-        |
-        |val not = "<sss><sss>"
-        |
-        |val aaa = "ass/>"
-        |
-        |val pom = "</scm>"
-        |
-        |val aaa= <xml:group><scm><url>git@github.com:mohiva/play-html-compressor.git</url>
-        |   <connection>scm:git:git@github.com:mohiva/play-html-compressor.git</connection>
-        |  </scm>
-        |  <developers>
-        |    <developer>
-        |      <id>akkie</id>
-        |      <name>Christian Kaps</name>
-        |      <url>http://mohiva.com</url>
-        |    </developer>
-        |  </developers>
-        |  <version>4.0</version></xml:group>
-        |
-        |publishMavenStyle := true
-        |
-        |val anotherXml = <xml:group><a a="r"><bbb>
-        |        content</bbb>
-        |        <ccc atr="tre" />
-        |        <aa/>
-        |          </a></xml:group>
-        |
-        |val tra = "</scm>"
-        |
+         |
+         |name := "play-html-compressor"
+         |
+         |scalaVersion := "2.11.1"
+         |
+         |val lll = "</=+=>"
+         |
+         |val not = "<sss><sss>"
+         |
+         |val aaa = "ass/>"
+         |
+         |val pom = "</scm>"
+         |
+         |val aaa= <xml:group><scm><url>git@github.com:mohiva/play-html-compressor.git</url>
+         |   <connection>scm:git:git@github.com:mohiva/play-html-compressor.git</connection>
+         |  </scm>
+         |  <developers>
+         |    <developer>
+         |      <id>akkie</id>
+         |      <name>Christian Kaps</name>
+         |      <url>http://mohiva.com</url>
+         |    </developer>
+         |  </developers>
+         |  <version>4.0</version></xml:group>
+         |
+         |publishMavenStyle := true
+         |
+         |val anotherXml = <xml:group><a a="r"><bbb>
+         |        content</bbb>
+         |        <ccc atr="tre" />
+         |        <aa/>
+         |          </a></xml:group>
+         |
+         |val tra = "</scm>"
+         |
       """.stripMargin,
       "Xml in string",
       false,
@@ -108,35 +109,35 @@ object EmbeddedXmlSpec extends CheckIfParsedSpec:
     ),
     (
       """|
-        |
-        |name := "play-html-compressor"
-        |
-        |scalaVersion := "2.11.1"
-        |
-        |val ok = <ccc atr="tre" />
-        |
-        |val pom = <xml:group><scm>
-        |<url>git@github.com:mhiva/play-html-compressor.git</url>
-        |    <connection>scm:git:git@github.com:mohiva/play-html-compressor.git</connection>
-        |</scm>
-        |<developers>
-        |<developer>
-        |<id>akkie</id>
-        |<name>Christian Kaps</name>
-        |<url>http://mohiva.com</url>
-        |</developer>
-        |</developers>
-        |<version>4.0</version></xml:group>
-        |
-        |publishMavenStyle := true
-        |
-        |val anotherXml = <xml:group><a a="r"><bbb>
-        |        content</bbb>
-        |        <ccc atr="tre" />
-        |<aa/>
-        | </a></xml:group>
-        |
-        | """.stripMargin,
+         |
+         |name := "play-html-compressor"
+         |
+         |scalaVersion := "2.11.1"
+         |
+         |val ok = <ccc atr="tre" />
+         |
+         |val pom = <xml:group><scm>
+         |<url>git@github.com:mhiva/play-html-compressor.git</url>
+         |    <connection>scm:git:git@github.com:mohiva/play-html-compressor.git</connection>
+         |</scm>
+         |<developers>
+         |<developer>
+         |<id>akkie</id>
+         |<name>Christian Kaps</name>
+         |<url>http://mohiva.com</url>
+         |</developer>
+         |</developers>
+         |<version>4.0</version></xml:group>
+         |
+         |publishMavenStyle := true
+         |
+         |val anotherXml = <xml:group><a a="r"><bbb>
+         |        content</bbb>
+         |        <ccc atr="tre" />
+         |<aa/>
+         | </a></xml:group>
+         |
+         | """.stripMargin,
       "Xml with attributes",
       false,
       true

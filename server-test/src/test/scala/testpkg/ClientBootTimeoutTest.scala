@@ -96,10 +96,10 @@ class ClientBootTimeoutTest extends AbstractServerTest:
   private def sharedBoot(succeed: Boolean): (Int, String, String) =
     val script =
       if Util.isWindows then """echo ready > ready
-          |:wait
-          |ping.exe -n 2 127.0.0.1 >nul
-          |if exist ready goto wait
-          |exit /b 1""".stripMargin
+                               |:wait
+                               |ping.exe -n 2 127.0.0.1 >nul
+                               |if exist ready goto wait
+                               |exit /b 1""".stripMargin
       else
         val exit = if succeed then 2 else 1
         s"touch ready\nwhile [ -f ready ]; do sleep 0.05; done\nexit $exit"

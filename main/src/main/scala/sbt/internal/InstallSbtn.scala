@@ -122,12 +122,12 @@ private[sbt] object InstallSbtn:
     finally inputStream.close()
   private def getShell(term: Terminal): String =
     term.printStream.print(s"""Setup sbtn for shell:
-      | [1] bash
-      | [2] fish
-      | [3] powershell
-      | [4] zsh
-      | [5] none
-      |Enter option: """.stripMargin)
+                              | [1] bash
+                              | [2] fish
+                              | [3] powershell
+                              | [4] zsh
+                              | [5] none
+                              |Enter option: """.stripMargin)
     term.printStream.flush()
     val key = term.inputStream.read
     term.printStream.println(key.toChar)

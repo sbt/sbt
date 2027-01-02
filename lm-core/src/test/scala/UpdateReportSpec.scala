@@ -6,16 +6,18 @@ import verify.BasicTestSuite
 
 object UpdateReportSpec extends BasicTestSuite:
   test("UpdateReport.toString should have a nice toString"):
-    Predef.assert(updateReport.toString == s"""
-      |Update report:
-      |	Resolve time: 0 ms, Download time: 0 ms, Download size: 0 bytes
-      |	compile:
-      |	org:name
-      |		- 1.0
-      |			publicationDate: 1970-01-01T00:00:00Z
-      |			evicted: false
-      |
-      |""".stripMargin.drop(1))
+    Predef.assert(
+      updateReport.toString == s"""
+                                  |Update report:
+                                  |	Resolve time: 0 ms, Download time: 0 ms, Download size: 0 bytes
+                                  |	compile:
+                                  |	org:name
+                                  |		- 1.0
+                                  |			publicationDate: 1970-01-01T00:00:00Z
+                                  |			evicted: false
+                                  |
+                                  |""".stripMargin.drop(1)
+    )
 
   lazy val updateReport: UpdateReport =
     UpdateReport(

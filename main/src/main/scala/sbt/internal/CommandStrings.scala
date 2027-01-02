@@ -120,42 +120,43 @@ $LastCommand <key>
       s"$InspectCommand [tree|uses|definitions|actual] <key>",
       "Prints the value for 'key', the defining scope, delegates, related definitions, and dependencies."
     )
-  val inspectDetailed = s"""
-    |$InspectCommand [-] <key>
-    |
-    |	For a plain setting, the value bound to the key argument is displayed using its toString method.
-    |	For an alias, the command bound to the alias is displayed.
-    |	Otherwise, the type of the key ("Task" or "Input task") is displayed.
-    |
-    |	"Dependencies" shows the settings that this setting depends on.
-    |
-    |	"Reverse dependencies" shows the settings that depend on this setting.
-    |
-    |	When a key is resolved to a value, it may not actually be defined in the requested scope.
-    |	In this case, there is a defined search sequence.
-    |	"Delegates" shows the scopes that are searched for the key.
-    |	"Provided by" shows the scope that contained the value returned for the key.
-    |
-    |	"Related" shows all of the scopes in which the key is defined.
-    |
-    |$InspectCommand tree <key>
-    |
-    |	Displays `key` and its dependencies in a tree structure.
-    |	For settings, the value bound to the setting is displayed and for tasks, the type of the task is shown.
-    |
-    |$InspectCommand uses <key>
-    |
-    |	Displays the settings and tasks that directly depend on `key`.
-    |
-    |$InspectCommand definitions <key>
-    |
-    |	Displays the scopes in which `key` is defined.
-    |
-    |$InspectCommand actual <key>
-    |
-    |	Displays the actual dependencies used by `key`.
-    |	This is useful because delegation means that a dependency can come from a scope other than the requested one.
-    |	Using `inspect actual` will show exactly which scope is providing a value for a setting.
+  val inspectDetailed =
+    s"""
+       |$InspectCommand [-] <key>
+       |
+       |	For a plain setting, the value bound to the key argument is displayed using its toString method.
+       |	For an alias, the command bound to the alias is displayed.
+       |	Otherwise, the type of the key ("Task" or "Input task") is displayed.
+       |
+       |	"Dependencies" shows the settings that this setting depends on.
+       |
+       |	"Reverse dependencies" shows the settings that depend on this setting.
+       |
+       |	When a key is resolved to a value, it may not actually be defined in the requested scope.
+       |	In this case, there is a defined search sequence.
+       |	"Delegates" shows the scopes that are searched for the key.
+       |	"Provided by" shows the scope that contained the value returned for the key.
+       |
+       |	"Related" shows all of the scopes in which the key is defined.
+       |
+       |$InspectCommand tree <key>
+       |
+       |	Displays `key` and its dependencies in a tree structure.
+       |	For settings, the value bound to the setting is displayed and for tasks, the type of the task is shown.
+       |
+       |$InspectCommand uses <key>
+       |
+       |	Displays the settings and tasks that directly depend on `key`.
+       |
+       |$InspectCommand definitions <key>
+       |
+       |	Displays the scopes in which `key` is defined.
+       |
+       |$InspectCommand actual <key>
+       |
+       |	Displays the actual dependencies used by `key`.
+       |	This is useful because delegation means that a dependency can come from a scope other than the requested one.
+       |	Using `inspect actual` will show exactly which scope is providing a value for a setting.
   """.stripMargin.trim
 
   val SetCommand = "set"

@@ -479,9 +479,9 @@ object BuiltinCommands:
     val (name, ver, scalaVer, about) =
       (sbtName(s), sbtVersion(s), scalaVersion(s), aboutProject(s))
     """This is %s %s
-			|%s
-			|%s, %s plugins, and build definitions are using Scala %s
-			|""".stripMargin.format(name, ver, about, name, name, scalaVer)
+      |%s
+      |%s, %s plugins, and build definitions are using Scala %s
+      |""".stripMargin.format(name, ver, about, name, name, scalaVer)
 
   private def selectScalaVersion(sv: Option[String], si: ScalaInstance): String =
     sv match

@@ -182,28 +182,30 @@ object Main:
     if trimmed.nonEmpty then Some(trimmed) else None
 
   private def printUsage(): Int =
-    println("""
-      |Usage: sbtw [options]
-      |
-      |  -h | --help         print this message
-      |  -v | --verbose      this runner is chattier
-      |  -V | --version      print sbt version information
-      |  --numeric-version   print the numeric sbt version
-      |  --script-version    print the version of sbt script
-      |  shutdownall         shutdown all running sbt processes
-      |  -d | --debug        set sbt log level to debug
-      |  --allow-empty       start sbt even if current directory contains no sbt project
-      |  --client            run sbtn (native client), and start sbt server in the background
-      |  --server            run sbt server in the foreground, instead of using sbtn
-      |  --jvm-client        run JVM client, and start sbt server in the background
-      |  --mem <integer>     set memory options (default: 1024)
-      |  --sbt-version <v>   use the specified version of sbt
-      |  --sbt-jar <path>    use the specified jar as the sbt launcher
-      |  --java-home <path>  alternate JAVA_HOME
-      |  -Dkey=val           pass -Dkey=val to the JVM
-      |  -X<flag>            pass -X<flag> to the JVM (e.g. -Xmx1G)
-      |  -J-X                pass -X to the JVM (-J is stripped)
-      |""".stripMargin)
+    println(
+      """
+        |Usage: sbtw [options]
+        |
+        |  -h | --help         print this message
+        |  -v | --verbose      this runner is chattier
+        |  -V | --version      print sbt version information
+        |  --numeric-version   print the numeric sbt version
+        |  --script-version    print the version of sbt script
+        |  shutdownall         shutdown all running sbt processes
+        |  -d | --debug        set sbt log level to debug
+        |  --allow-empty       start sbt even if current directory contains no sbt project
+        |  --client            run sbtn (native client), and start sbt server in the background
+        |  --server            run sbt server in the foreground, instead of using sbtn
+        |  --jvm-client        run JVM client, and start sbt server in the background
+        |  --mem <integer>     set memory options (default: 1024)
+        |  --sbt-version <v>   use the specified version of sbt
+        |  --sbt-jar <path>    use the specified jar as the sbt launcher
+        |  --java-home <path>  alternate JAVA_HOME
+        |  -Dkey=val           pass -Dkey=val to the JVM
+        |  -X<flag>            pass -X<flag> to the JVM (e.g. -Xmx1G)
+        |  -J-X                pass -X to the JVM (-J is stripped)
+        |""".stripMargin
+    )
     0
   end printUsage
 end Main
