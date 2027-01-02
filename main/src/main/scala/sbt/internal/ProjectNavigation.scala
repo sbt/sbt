@@ -11,8 +11,8 @@ package internal
 
 import java.net.URI
 import sbt.internal.util.complete, complete.{ DefaultParsers, Parser }, DefaultParsers.*
-import Keys.{ channelProjectCursors, sessionSettings }
-import sbt.ProjectExtra.{ extract, updateCurrent }
+import Keys.{ channelProjectCursors, sessionSettings, stateBuildStructure }
+import sbt.ProjectExtra.{ extract, getProject, updateCurrent }
 
 object ProjectNavigation:
   def command(s: State): Parser[() => State] =
@@ -30,6 +30,7 @@ object ProjectNavigation:
       channelName <- getChannelName(s)
       cursors <- s.get(channelProjectCursors)
       ref <- cursors.get(channelName)
+      if s.get(stateBuildStructure).forall(Project.getProject(ref, _).isDefined)
     yield ref
 
   def setChannelCursor(s: State, ref: ProjectRef): State =
@@ -53,7 +54,9 @@ final class ProjectNavigation(s: State):
 
   def setProject(nuri: URI, nid: String): State =
     val neval = if effectiveCurrentRef.build == nuri then session.currentEval else mkEval(nuri)
-    Project.updateCurrent(s.put(sessionSettings, session.setCurrent(nuri, nid, neval)))
+    val newState =
+      Project.updateCurrent(s.put(sessionSettings, session.setCurrent(nuri, nid, neval)))
+    ProjectNavigation.setChannelCursor(newState, ProjectRef(nuri, nid))
 
   def mkEval(nuri: URI): () => Eval = Load.lazyEval(structure.units(nuri).unit)
   def getRoot(uri: URI): String = Load.getRootProject(structure.units)(uri)

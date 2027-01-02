@@ -8,6 +8,7 @@
 
 package testpkg
 
+import java.nio.file.Files
 import scala.concurrent.duration.*
 import sbt.protocol.{ ExecStatusEvent, ServerSession }
 import sbt.protocol.codec.JsonProtocol.given
@@ -73,4 +74,59 @@ class ChannelCursorTest extends AbstractServerTest:
         case _: Exception =>
     end try
   }
+
+  test("project X moves the channel even when another channel already selected X") {
+    withSecondSession { session2 =>
+      exec(svr.session, "project projectA")
+      exec(session2, "project projectB")
+      exec(svr.session, "project root")
+      exec(session2, "project root")
+      assert(currentProjectOf(session2) == "root")
+    }
+  }
+
+  test("a channel whose project is removed by reload falls back to an existing project") {
+    withSecondSession { session2 =>
+      exec(session2, "project projectB")
+      val buildFile = testPath.resolve("build.sbt")
+      val build = Files.readString(buildFile)
+      val projectB =
+        build.substring(build.indexOf("lazy val projectB"), build.indexOf("lazy val root"))
+      Files.writeString(
+        buildFile,
+        build.replace(projectB, "").replace("aggregate(projectA, projectB)", "aggregate(projectA)")
+      )
+      exec(svr.session, "reload")
+      assert(currentProjectOf(session2) == "root")
+      exec(session2, "project root")
+      assert(currentProjectOf(session2) == "root")
+    }
+  }
+
+  private def withSecondSession(f: ServerSession => Unit): Unit =
+    val session2 = ServerSession.connect(testPath.resolve("project/target/active.json").toFile)
+    try
+      session2.initialize(10.seconds, subscribeToAll = false)
+      f(session2)
+    finally
+      try session2.close()
+      catch
+        case _: Exception =>
+
+  private def exec(session: ServerSession, command: String): Unit =
+    val result = session
+      .sendJsonRpcAwaitResult[ExecStatusEvent]("sbt/exec", SbtExecParams(command))
+      .get
+    assert(result.status == "Done", s"$command should succeed")
+
+  private def currentProjectOf(session: ServerSession): String =
+    val id = session.nextId()
+    session.sendJsonRpc(id, "sbt/exec", SbtExecParams("printCurrentProject")).get
+    val log = session
+      .waitForParamsInNotificationMsg[LogMessageParams](30.seconds)(
+        _.message.startsWith("CURRENT_PROJECT_IS:")
+      )
+      .get
+    session.waitForResultInResponseMsg[ExecStatusEvent](30.seconds, id).get
+    log.message.stripPrefix("CURRENT_PROJECT_IS:")
 end ChannelCursorTest
