@@ -79,7 +79,6 @@ object Dependencies:
   val jline3Builtins = "org.jline" % "jline-builtins" % jline3Version
   val scalatest = Seq(
     "scalatest-diagrams",
-    "scalatest-flatspec",
     "scalatest-freespec",
     "scalatest-funspec",
     "scalatest-funsuite",
