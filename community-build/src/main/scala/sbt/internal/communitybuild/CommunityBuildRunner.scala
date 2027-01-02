@@ -62,29 +62,33 @@ trait CommunityBuildRunner:
 
     val projectDir = communitybuildDir.resolve("community-projects").resolve(project)
 
-    if !Files.exists(projectDir.resolve(".git")) then failWith(s"""
-        |
-        |Missing $project submodule at $projectDir. You can initialize this module using
-        |
-        |    git submodule update --init community-build/community-projects/$project
-        |
-        |""".stripMargin)
+    if !Files.exists(projectDir.resolve(".git")) then
+      failWith(s"""
+                  |
+                  |Missing $project submodule at $projectDir. You can initialize this module using
+                  |
+                  |    git submodule update --init community-build/community-projects/$project
+                  |
+                  |""".stripMargin)
 
     val testsCompletedSuccessfully = execTimes(f(projectDef), maxAttempt)
 
-    if !testsCompletedSuccessfully then failWith(s"""
-          |
-          |$command exited with an error code. To reproduce without JUnit, use:
-          |
-          |    sbt community-build/prepareCommunityBuild
-          |    cd community-build/community-projects/$project
-          |    $command ${arguments.init.mkString(" ")} "${arguments.last}"
-          |
-          |For a faster feedback loop on sbt projects, one can try to extract a direct call to dotc
-          |using the sbt export command. For instance, for scalacheck, use
-          |    sbt export jvm/Test/compileIncremental
-          |
-          |""".stripMargin)
+    if !testsCompletedSuccessfully then
+      failWith(
+        s"""
+           |
+           |$command exited with an error code. To reproduce without JUnit, use:
+           |
+           |    sbt community-build/prepareCommunityBuild
+           |    cd community-build/community-projects/$project
+           |    $command ${arguments.init.mkString(" ")} "${arguments.last}"
+           |
+           |For a faster feedback loop on sbt projects, one can try to extract a direct call to dotc
+           |using the sbt export command. For instance, for scalacheck, use
+           |    sbt export jvm/Test/compileIncremental
+           |
+           |""".stripMargin
+      )
   end runProject0
 
 end CommunityBuildRunner

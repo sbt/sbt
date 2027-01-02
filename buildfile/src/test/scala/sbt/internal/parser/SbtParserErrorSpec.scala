@@ -40,8 +40,8 @@ object SbtParserErrorSpec extends AbstractSpec:
   test("xml error") {
     val buildSbt =
       """
-          |val a = <a/><b/>
-          |val s = '
+        |val a = <a/><b/>
+        |val s = '
         """.stripMargin
     val message =
       interceptMessageException(SbtParser(SbtParser.FAKE_FILE, buildSbt.linesIterator.toSeq))

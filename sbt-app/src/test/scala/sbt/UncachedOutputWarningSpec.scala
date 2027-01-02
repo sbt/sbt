@@ -26,10 +26,10 @@ object UncachedOutputWarningSpec extends Properties:
       _.getLines().map(Paths.get(_)).toVector
 
   private val body = """{
-    |  val output = sbt.internal.util.StringVirtualFile1("output.txt", "content")
-    |  Def.declareOutput(output)
-    |  ()
-    |}""".stripMargin
+                       |  val output = sbt.internal.util.StringVirtualFile1("output.txt", "content")
+                       |  Def.declareOutput(output)
+                       |  ()
+                       |}""".stripMargin
 
   override def tests: List[Test] = List(
     ("uncached task", s"Def.uncachedTask $body", Vector(WARNING -> warning)),

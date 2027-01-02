@@ -47,9 +47,9 @@ object RunnerMemoryScriptTest extends verify.BasicTestSuite with ShellScriptUtil
   testOutput(
     "sbt use .sbtopts file for memory options",
     sbtOptsFileContents = """-J-XX:MaxInlineLevel=20
-        |-J-Xmx222m
-        |-J-Xms111m
-        |-J-Xss12m""".stripMargin
+                            |-J-Xmx222m
+                            |-J-Xms111m
+                            |-J-Xss12m""".stripMargin
   )("compile", "-v"): (out: List[String]) =>
     assert(out.contains[String]("-XX:MaxInlineLevel=20"))
     assert(out.contains[String]("-Xmx222m"))

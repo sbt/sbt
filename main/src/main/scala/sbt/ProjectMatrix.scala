@@ -551,8 +551,8 @@ object ProjectMatrix:
         scalajsPlugin.getOrElse(
           sys.error(
             """Scala.js plugin was not found. Add the sbt-scalajs plugin into project/plugins.sbt:
-                    |  addSbtPlugin("org.scala-js" % "sbt-scalajs" % "x.y.z")
-                    |""".stripMargin
+              |  addSbtPlugin("org.scala-js" % "sbt-scalajs" % "x.y.z")
+              |""".stripMargin
           )
         )
       )
@@ -616,8 +616,8 @@ object ProjectMatrix:
         nativePlugin.getOrElse(
           sys.error(
             """Scala Native plugin was not found. Add the sbt-scala-native plugin into project/plugins.sbt:
-                    |  addSbtPlugin("org.scala-native" % "sbt-scala-native" % "x.y.z")
-                    |""".stripMargin
+              |  addSbtPlugin("org.scala-native" % "sbt-scala-native" % "x.y.z")
+              |""".stripMargin
           )
         )
       )

@@ -677,7 +677,7 @@ private[sbt] object Load:
           if !loadedUnit.defined.contains(refID) then
             val projectIDs = loadedUnit.defined.keys.toSeq.sorted
             sys.error(s"""No project '$refID' in '$refURI'.
-                        |Valid project IDs: ${projectIDs.mkString(", ")}""".stripMargin)
+                         |Valid project IDs: ${projectIDs.mkString(", ")}""".stripMargin)
 
   /**
    * Returns true when value is the subproject base for root project.

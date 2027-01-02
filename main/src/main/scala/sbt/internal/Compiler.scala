@@ -333,7 +333,7 @@ object Compiler:
             libName,
             !Keys.allowUnsafeScalaLibUpgrade.value,
             s"""To support backwards-only binary compatibility (SIP-51), the Scala 2.13 compiler
-              |should not be older than $libName on the dependency classpath.""".stripMargin,
+               |should not be older than $libName on the dependency classpath.""".stripMargin,
             s"See `$proj evicted` to know why $libName $libVer is getting pulled in."
           )
         else ()

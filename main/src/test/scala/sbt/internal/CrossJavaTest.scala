@@ -30,15 +30,15 @@ class CrossJavaTest extends AnyFunSuite with Diagrams:
     val conf = new LinuxDiscoverConfig(sbt.io.syntax.file(".")):
       override def candidates(): Vector[String] =
         """
-            |java-1.8.0-openjdk-1.8.0.162-3.b12.fc28.x86_64
-            |java-1.8.0-openjdk-1.8.0.172-9.b11.fc28.x86_64
-            |java-1.8.0
-            |java-1.8.0-openjdk
-            |java-openjdk
-            |jre-1.8.0
-            |jre-1.8.0-openjdk
-            |jre-1.8.0-openjdk-1.8.0.172-9.b11.fc28.x86_64
-            |jre-openjdk
+          |java-1.8.0-openjdk-1.8.0.162-3.b12.fc28.x86_64
+          |java-1.8.0-openjdk-1.8.0.172-9.b11.fc28.x86_64
+          |java-1.8.0
+          |java-1.8.0-openjdk
+          |java-openjdk
+          |jre-1.8.0
+          |jre-1.8.0-openjdk
+          |jre-1.8.0-openjdk-1.8.0.172-9.b11.fc28.x86_64
+          |jre-openjdk
           """.stripMargin.split("\n").filter(_.nonEmpty).toVector
     val (version, file) = conf.javaHomes.sortWith(CrossJava.versionOrder).last
     assert(version == "1.8")

@@ -53,22 +53,22 @@ object IllegalDynamicReferenceSpec extends Properties:
     "task assignment" -> s"sources := { val filter = $filterExpression; sources.all(<filter>).value.flatten }",
     "explicit task" -> s"Def.task { val filter = $filterExpression; sources.all(<filter>).value.flatten }",
     "pattern-bound filter" -> s"""Def.task {
-      |  Option($filterExpression) match {
-      |    case Some(filter) => sources.all(<filter>).value.flatten
-      |    case None => Seq.empty[File]
-      |  }
-      |}""".stripMargin,
+                                 |  Option($filterExpression) match {
+                                 |    case Some(filter) => sources.all(<filter>).value.flatten
+                                 |    case None => Seq.empty[File]
+                                 |  }
+                                 |}""".stripMargin,
     "two-project aggregation" -> """lazy val api = project
-      |lazy val engine = project
-      |sources := {
-      |  val filter = ScopeFilter(inProjects(api, engine), inConfigurations(Compile))
-      |  sources.all(<filter>).value.flatten
-      |}""".stripMargin,
+                                   |lazy val engine = project
+                                   |sources := {
+                                   |  val filter = ScopeFilter(inProjects(api, engine), inConfigurations(Compile))
+                                   |  sources.all(<filter>).value.flatten
+                                   |}""".stripMargin,
     "multiple inputs and renamed local" -> s"""Def.task {
-      |  val selected = $filterExpression
-      |  val base = baseDirectory.value
-      |  sources.all(<selected>).value.flatten.size + base.getName.length
-      |}""".stripMargin,
+                                              |  val selected = $filterExpression
+                                              |  val base = baseDirectory.value
+                                              |  sources.all(<selected>).value.flatten.size + base.getName.length
+                                              |}""".stripMargin,
     "cached task" -> s"Def.cachedTask { val filter = $filterExpression; sources.all(<filter>).value.size }",
     "uncached task" -> s"Def.uncachedTask { val filter = $filterExpression; sources.all(<filter>).value.size }",
     "dynamic task dependency" -> s"Def.taskDyn { val filter = $filterExpression; val collected = sources.all(<filter>).value; Def.task(collected.size) }",
@@ -124,9 +124,9 @@ object IllegalDynamicReferenceSpec extends Properties:
       "a task-local ScopeFilter receives an actionable diagnostic at its use", {
         val (compiled, diagnostics) = compile(
           """sources := {
-          |  val filter = ScopeFilter(inProjects(ThisProject), inConfigurations(Compile))
-          |  sources.all(filter).value.flatten
-          |}""".stripMargin
+            |  val filter = ScopeFilter(inProjects(ThisProject), inConfigurations(Compile))
+            |  sources.all(filter).value.flatten
+            |}""".stripMargin
         )
         val expected =
           "Illegal dynamic reference: filter\n" +
