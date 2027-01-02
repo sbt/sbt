@@ -22,6 +22,7 @@ lazy val root = (project in file("."))
   .aggregate(projectA, projectB)
   .settings(
     name := "root",
+    printCurrentProject / aggregate := false,
     printCurrentProject := {
       streams.value.log.info(s"CURRENT_PROJECT_IS:${name.value}")
     }
